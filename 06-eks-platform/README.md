@@ -1,0 +1,63 @@
+# 06 · Multi-tenant Kubernetes platform on EKS
+
+A Terraform-built EKS platform where two tenant teams deploy through GitOps, with isolation, observability, policy and a failure test for each claim. It runs in the **dev account of the [Project 04 landing zone](../04-landing-zone/)**, so the cluster sits under the same SCP guardrails, region allow-list and GuardDuty as any other workload.
+
+| Folder | What lives there |
+|---|---|
+| `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
+| `gitops/` | ArgoCD app-of-apps (phase 2) |
+| `apps/` | Helm charts for the sample tenant apps (phase 2) |
+| `scripts/` | `up.sh` (build + time to healthy) and `down.sh` (teardown) |
+
+## Plan
+| Phase | Build | Result to measure | Status |
+|---|---|---|---|
+| 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity agent; Karpenter next | `terraform apply` → healthy in _X_ min; zero long-lived keys | 🚧 in progress |
+| 2. GitOps | Helm charts, ArgoCD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | ⬜ |
+| 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
+| 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
+| 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
+| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
+
+## Phase 1: the cluster
+```
+module.network (shared module, 2 AZs)
+  public subnets  ── NAT gateway, later the load balancers
+  private subnets ── EKS nodes (no public IPs)
+
+aws_eks_cluster   API endpoint: private for nodes, public for kubectl (IAM auth, CIDR-limited)
+  ├─ access entries (authentication_mode = API; no aws-auth ConfigMap)
+  ├─ add-ons: vpc-cni, kube-proxy, eks-pod-identity-agent → nodes → coredns
+  └─ node group "system": 2 × t3.medium Spot, AL2023, one per AZ, SSM instead of SSH
+```
+
+**Design choices**
+- **Dev account, not management.** Terraform assumes the landing zone's admin role into dev (account IDs read from the org's state), the same way Projects 02 and 05 deploy there.
+- **Access entries.** `authentication_mode = "API"`: who can use the cluster is managed through the EKS API and visible in Terraform, instead of an `aws-auth` ConfigMap that one bad edit can lock everyone out of.
+- **Managed add-ons, in order.** `bootstrap_self_managed_addons = false`, then the CNI, kube-proxy and Pod Identity agent go in before the nodes (a node is only Ready once the CNI runs) and CoreDNS after them (it needs nodes to schedule on).
+- **No long-lived keys anywhere.** Terraform uses an assumed role, nodes use an instance role, workloads will use Pod Identity, and node shell access is Session Manager (no SSH key, no port 22).
+- **Stays in standard support.** `upgrade_policy.support_type = "STANDARD"`: an out-of-date version is upgraded instead of moving to extended support at 6× the hourly price.
+- **Cheap by default.** One NAT gateway, Spot nodes across two instance types, 7-day control plane log retention, and the whole stack is destroyed after each session.
+
+## Run it
+Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
+
+```bash
+cd 06-eks-platform/infra
+cp example.tfvars terraform.tfvars        # set api_allowed_cidrs to your IP
+terraform init -backend-config="bucket=bernard-tfstate-40b007"
+cd .. && ./scripts/up.sh                   # apply, then time until healthy
+```
+
+`up.sh` prints the time from `terraform apply` to a healthy cluster: every node `Ready`, every add-on `ACTIVE`, and a DNS lookup from a pod succeeding (which only works if the CNI, kube-proxy and CoreDNS are all up).
+
+**Tear down after every session:** `./scripts/down.sh`.
+
+## Cost
+Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, NAT gateway ~$0.045 plus its public IP, two Spot t3.medium nodes ~$0.03. A three-hour session is about 50 cents; destroyed, it costs nothing. The org's $25 budget and anomaly alerts (Project 05) still watch the dev account.
+
+## Results
+| Measurement | Result |
+|---|---|
+| `terraform apply` → healthy | _pending first run_ |
+| Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |

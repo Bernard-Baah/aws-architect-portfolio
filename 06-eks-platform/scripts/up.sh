@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Builds the cluster and times it from `terraform apply` to "healthy":
+# every node Ready, every managed add-on ACTIVE, CoreDNS answering.
+# Usage: ./scripts/up.sh            (run from 06-eks-platform/)
+set -euo pipefail
+cd "$(dirname "$0")/../infra"
+
+start=$(date +%s)
+terraform apply
+applied=$(date +%s)
+
+name=$(terraform output -raw cluster_name)
+region=$(terraform output -raw kubeconfig_command | sed -n 's/.*--region \([^ ]*\).*/\1/p')
+eval "$(terraform output -raw kubeconfig_command)"
+
+echo "Waiting for nodes and add-ons..."
+kubectl wait --for=condition=Ready nodes --all --timeout=10m
+for a in $(aws eks list-addons --cluster-name "$name" --region "$region" --profile lz-dev --query 'addons[]' --output text); do
+  aws eks wait addon-active --cluster-name "$name" --addon-name "$a" --region "$region" --profile lz-dev
+done
+kubectl -n kube-system rollout status deployment/coredns --timeout=5m
+
+# DNS from inside the cluster proves CNI + CoreDNS + kube-proxy all work.
+kubectl run dns-check --image=busybox:1.36 --restart=Never --rm -i --quiet \
+  -- nslookup kubernetes.default.svc.cluster.local >/dev/null
+
+end=$(date +%s)
+echo
+echo "terraform apply:      $(( (applied - start) / 60 ))m $(( (applied - start) % 60 ))s"
+echo "apply -> healthy:     $(( (end - start) / 60 ))m $(( (end - start) % 60 ))s"
+kubectl get nodes -o wide
