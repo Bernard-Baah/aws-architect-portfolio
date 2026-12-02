@@ -38,6 +38,12 @@ variable "security_hub_enabled" {
   default     = false
 }
 
+variable "cloudtrail_enabled" {
+  description = "Organization trail with its Log Archive bucket, KMS key and CloudWatch log group. Off after the lab teardown; set true to rebuild it."
+  type        = bool
+  default     = false
+}
+
 variable "config_enabled" {
   description = "AWS Config recorders in every account and both regions"
   type        = bool

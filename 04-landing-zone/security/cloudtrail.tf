@@ -7,16 +7,19 @@
 data "aws_caller_identity" "management" {}
 
 locals {
+  trail_count     = var.cloudtrail_enabled ? 1 : 0
   management_id   = data.aws_caller_identity.management.account_id
   log_archive_id  = local.accounts["log-archive"]
   trail_arn       = "arn:aws:cloudtrail:us-east-1:${local.management_id}:trail/${var.trail_name}"
   trail_bucket    = "org-cloudtrail-${local.log_archive_id}"
-  trail_bucket_id = aws_s3_bucket.trail.id
+  trail_bucket_id = try(aws_s3_bucket.trail[0].id, null)
 }
 
 # ---------- KMS key (Log Archive) ----------
 
 resource "aws_kms_key" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   description             = "Encrypts organization CloudTrail logs"
@@ -71,15 +74,19 @@ resource "aws_kms_key" "trail" {
 }
 
 resource "aws_kms_alias" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   name          = "alias/org-cloudtrail"
-  target_key_id = aws_kms_key.trail.key_id
+  target_key_id = aws_kms_key.trail[0].key_id
 }
 
 # ---------- Bucket (Log Archive) ----------
 
 resource "aws_s3_bucket" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket              = local.trail_bucket
@@ -92,6 +99,8 @@ resource "aws_s3_bucket" "trail" {
 }
 
 resource "aws_s3_bucket_versioning" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -102,6 +111,8 @@ resource "aws_s3_bucket_versioning" "trail" {
 }
 
 resource "aws_s3_bucket_object_lock_configuration" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -117,6 +128,8 @@ resource "aws_s3_bucket_object_lock_configuration" "trail" {
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -124,13 +137,15 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "trail" {
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.trail.arn
+      kms_master_key_id = aws_kms_key.trail[0].arn
     }
     bucket_key_enabled = true # far fewer KMS calls, so far lower KMS cost
   }
 }
 
 resource "aws_s3_bucket_public_access_block" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket                  = local.trail_bucket_id
@@ -141,6 +156,8 @@ resource "aws_s3_bucket_public_access_block" "trail" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -151,6 +168,8 @@ resource "aws_s3_bucket_ownership_controls" "trail" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -174,6 +193,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "trail" {
 }
 
 resource "aws_s3_bucket_policy" "trail" {
+  count = local.trail_count
+
   provider = aws.log_archive
 
   bucket = local.trail_bucket_id
@@ -186,7 +207,7 @@ resource "aws_s3_bucket_policy" "trail" {
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
         Action    = "s3:GetBucketAcl"
-        Resource  = aws_s3_bucket.trail.arn
+        Resource  = aws_s3_bucket.trail[0].arn
         Condition = {
           StringEquals = { "aws:SourceArn" = local.trail_arn }
         }
@@ -199,8 +220,8 @@ resource "aws_s3_bucket_policy" "trail" {
         Principal = { Service = "cloudtrail.amazonaws.com" }
         Action    = "s3:PutObject"
         Resource = [
-          "${aws_s3_bucket.trail.arn}/AWSLogs/${local.management_id}/*",
-          "${aws_s3_bucket.trail.arn}/AWSLogs/${local.org.organization_id}/*",
+          "${aws_s3_bucket.trail[0].arn}/AWSLogs/${local.management_id}/*",
+          "${aws_s3_bucket.trail[0].arn}/AWSLogs/${local.org.organization_id}/*",
         ]
         Condition = {
           StringEquals = {
@@ -214,7 +235,7 @@ resource "aws_s3_bucket_policy" "trail" {
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:*"
-        Resource  = [aws_s3_bucket.trail.arn, "${aws_s3_bucket.trail.arn}/*"]
+        Resource  = [aws_s3_bucket.trail[0].arn, "${aws_s3_bucket.trail[0].arn}/*"]
         Condition = {
           Bool = { "aws:SecureTransport" = "false" }
         }
@@ -232,11 +253,15 @@ resource "aws_s3_bucket_policy" "trail" {
 # deliver every account's events to this one log group.
 
 resource "aws_cloudwatch_log_group" "trail" {
+  count = local.trail_count
+
   name              = "/aws/cloudtrail/${var.trail_name}"
   retention_in_days = var.trail_log_retention_days
 }
 
 resource "aws_iam_role" "trail_cwlogs" {
+  count = local.trail_count
+
   name = "cloudtrail-to-cloudwatch-logs"
 
   assume_role_policy = jsonencode({
@@ -253,15 +278,17 @@ resource "aws_iam_role" "trail_cwlogs" {
 }
 
 resource "aws_iam_role_policy" "trail_cwlogs" {
+  count = local.trail_count
+
   name = "write-trail-log-group"
-  role = aws_iam_role.trail_cwlogs.id
+  role = aws_iam_role.trail_cwlogs[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
       Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-      Resource = "${aws_cloudwatch_log_group.trail.arn}:log-stream:*"
+      Resource = "${aws_cloudwatch_log_group.trail[0].arn}:log-stream:*"
     }]
   })
 }
@@ -269,15 +296,17 @@ resource "aws_iam_role_policy" "trail_cwlogs" {
 # ---------- Trail (management account) ----------
 
 resource "aws_cloudtrail" "org" {
+  count = local.trail_count
+
   name                          = var.trail_name
   s3_bucket_name                = local.trail_bucket
-  kms_key_id                    = aws_kms_key.trail.arn
+  kms_key_id                    = aws_kms_key.trail[0].arn
   is_organization_trail         = true
   is_multi_region_trail         = true
   include_global_service_events = true
   enable_log_file_validation    = true
-  cloud_watch_logs_group_arn    = "${aws_cloudwatch_log_group.trail.arn}:*"
-  cloud_watch_logs_role_arn     = aws_iam_role.trail_cwlogs.arn
+  cloud_watch_logs_group_arn    = "${aws_cloudwatch_log_group.trail[0].arn}:*"
+  cloud_watch_logs_role_arn     = aws_iam_role.trail_cwlogs[0].arn
 
   # CloudTrail checks bucket and key access at creation time.
   depends_on = [
@@ -286,4 +315,76 @@ resource "aws_cloudtrail" "org" {
     aws_kms_alias.trail,
     aws_iam_role_policy.trail_cwlogs,
   ]
+}
+
+# The trail and its bucket, key and log group went behind
+# var.cloudtrail_enabled (count) when the lab was torn down; keep existing state.
+moved {
+  from = aws_kms_key.trail
+  to   = aws_kms_key.trail[0]
+}
+
+moved {
+  from = aws_kms_alias.trail
+  to   = aws_kms_alias.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket.trail
+  to   = aws_s3_bucket.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_versioning.trail
+  to   = aws_s3_bucket_versioning.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_object_lock_configuration.trail
+  to   = aws_s3_bucket_object_lock_configuration.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_server_side_encryption_configuration.trail
+  to   = aws_s3_bucket_server_side_encryption_configuration.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_public_access_block.trail
+  to   = aws_s3_bucket_public_access_block.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_ownership_controls.trail
+  to   = aws_s3_bucket_ownership_controls.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_lifecycle_configuration.trail
+  to   = aws_s3_bucket_lifecycle_configuration.trail[0]
+}
+
+moved {
+  from = aws_s3_bucket_policy.trail
+  to   = aws_s3_bucket_policy.trail[0]
+}
+
+moved {
+  from = aws_cloudwatch_log_group.trail
+  to   = aws_cloudwatch_log_group.trail[0]
+}
+
+moved {
+  from = aws_iam_role.trail_cwlogs
+  to   = aws_iam_role.trail_cwlogs[0]
+}
+
+moved {
+  from = aws_iam_role_policy.trail_cwlogs
+  to   = aws_iam_role_policy.trail_cwlogs[0]
+}
+
+moved {
+  from = aws_cloudtrail.org
+  to   = aws_cloudtrail.org[0]
 }
