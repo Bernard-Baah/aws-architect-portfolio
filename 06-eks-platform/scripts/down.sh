@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Destroys the cluster after a session. EKS bills ~$0.10/hr for the control
+# plane plus the NAT gateway and nodes, so nothing is left running.
+# Usage: ./scripts/down.sh          (run from 06-eks-platform/)
+set -euo pipefail
+cd "$(dirname "$0")/../infra"
+
+# Load balancers created by Kubernetes (Service type LoadBalancer) are not in
+# Terraform state and would block the VPC from deleting. Later phases add
+# them, so remove them first.
+if kubectl get svc -A >/dev/null 2>&1; then
+  kubectl get svc -A -o json \
+    | jq -r '.items[] | select(.spec.type=="LoadBalancer") | "\(.metadata.namespace) \(.metadata.name)"' \
+    | while read -r ns svc; do kubectl -n "$ns" delete svc "$svc"; done
+fi
+
+terraform destroy
