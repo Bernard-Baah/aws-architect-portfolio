@@ -7,7 +7,8 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | ArgoCD app-of-apps (phase 2) |
 | `apps/` | Helm charts for the sample tenant apps (phase 2) |
-| `scripts/` | `up.sh` (build + time to healthy) and `down.sh` (teardown) |
+| `charts/` | `karpenter-nodepool`: the default NodePool and EC2NodeClass |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh` (Karpenter test), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -28,7 +29,12 @@ module.network (shared module, 2 AZs)
 aws_eks_cluster   API endpoint: private for nodes, public for kubectl (IAM auth, CIDR-limited)
   ├─ access entries (authentication_mode = API; no aws-auth ConfigMap)
   ├─ add-ons: vpc-cni, kube-proxy, eks-pod-identity-agent → nodes → coredns
-  └─ node group "system": 2 × t3.medium Spot, AL2023, one per AZ, SSM instead of SSH
+  ├─ node group "system": 2 × t3.medium Spot, AL2023, one per AZ, SSM instead of SSH
+  └─ Karpenter 1.15 (on the system nodes, AWS access via Pod Identity)
+       NodePool "default": Spot first, c/m/t/r gen 5+, medium–xlarge, ≤ 8 vCPU total,
+                           consolidate when empty/underused after 1 min, replace weekly
+       EC2NodeClass: AL2023, private subnets, IMDSv2 only, encrypted gp3
+       Interruption queue: SQS ← EventBridge (Spot warning, rebalance, health, state change)
 ```
 
 **Design choices**
@@ -37,6 +43,8 @@ aws_eks_cluster   API endpoint: private for nodes, public for kubectl (IAM auth,
 - **Managed add-ons, in order.** `bootstrap_self_managed_addons = false`, then the CNI, kube-proxy and Pod Identity agent go in before the nodes (a node is only Ready once the CNI runs) and CoreDNS after them (it needs nodes to schedule on).
 - **No long-lived keys anywhere.** Terraform uses an assumed role, nodes use an instance role, workloads will use Pod Identity, and node shell access is Session Manager (no SSH key, no port 22).
 - **Stays in standard support.** `upgrade_policy.support_type = "STANDARD"`: an out-of-date version is upgraded instead of moving to extended support at 6× the hourly price.
+- **Karpenter for workload capacity.** The managed node group is a fixed floor for add-ons and Karpenter itself; Karpenter adds right-sized Spot nodes only when pods are pending and removes them a minute after they're empty or underused. A NodePool CPU limit caps what a runaway deployment can launch, and the interruption queue lets it drain a Spot node in the two-minute warning instead of losing pods.
+- **Karpenter IAM from the source.** The controller policy follows Karpenter's own v1.15 CloudFormation template statement by statement, scoped by cluster and NodePool tags, and reaches AWS through a Pod Identity association rather than an IRSA trust policy.
 - **Cheap by default.** One NAT gateway, Spot nodes across two instance types, 7-day control plane log retention, and the whole stack is destroyed after each session.
 
 ## Run it
@@ -48,6 +56,8 @@ cp example.tfvars terraform.tfvars        # set api_allowed_cidrs to your IP
 terraform init -backend-config="bucket=bernard-tfstate-40b007"
 cd .. && ./scripts/up.sh                   # apply, then time until healthy
 ```
+
+Then test Karpenter: `./scripts/scale-test.sh` asks for 5 pods of 1 vCPU each, pinned to Karpenter capacity, times how long until they're all Running on a new node, then scales to zero and times how long until the node is gone.
 
 `up.sh` prints the time from `terraform apply` to a healthy cluster: every node `Ready`, every add-on `ACTIVE`, and a DNS lookup from a pod succeeding (which only works if the CNI, kube-proxy and CoreDNS are all up).
 
@@ -61,6 +71,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 |---|---|
 | First build, `yes` → `Apply complete` (47 resources) | **~15 min** (2026-12-05; timed by hand, see below) |
 | Health after build | 2/2 nodes `Ready` (v1.36.5, AL2023), all add-ons `ACTIVE`, CoreDNS rolled out, in-cluster DNS lookup OK |
+| Karpenter scale-out (5 × 1 vCPU pods → Running on a new Spot node) | _pending_ |
+| Karpenter scale-in (pods gone → node removed) | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix

@@ -61,3 +61,15 @@ variable "control_plane_log_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "karpenter_version" {
+  description = "Karpenter chart version. Must support the cluster's Kubernetes version (1.36 needs >= 1.13; see karpenter.sh/docs/upgrading/compatibility)."
+  type        = string
+  default     = "1.15.3"
+}
+
+variable "karpenter_cpu_limit" {
+  description = "Most vCPUs Karpenter may launch in total, a hard cap on what a runaway deployment can cost"
+  type        = number
+  default     = 8
+}

@@ -1,0 +1,5 @@
+# Set by Terraform (infra/karpenter.tf).
+clusterName: ""
+nodeRoleName: ""
+securityGroupId: ""
+cpuLimit: 8

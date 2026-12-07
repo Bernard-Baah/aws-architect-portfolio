@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.100"
     }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 3.0"
+    }
   }
 
   # Partial config: pass the bucket at init time.
@@ -45,5 +49,19 @@ provider "aws" {
       Owner     = "bernard"
       ManagedBy = "terraform"
     }
+  }
+}
+
+# Helm talks to the cluster with a short-lived token for the same assumed
+# admin role Terraform uses (the cluster creator), so no kubeconfig is needed.
+data "aws_eks_cluster_auth" "this" {
+  name = aws_eks_cluster.this.name
+}
+
+provider "helm" {
+  kubernetes = {
+    host                   = aws_eks_cluster.this.endpoint
+    cluster_ca_certificate = base64decode(aws_eks_cluster.this.certificate_authority[0].data)
+    token                  = data.aws_eks_cluster_auth.this.token
   }
 }

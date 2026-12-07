@@ -1,0 +1,5 @@
+apiVersion: v2
+name: karpenter-nodepool
+description: The default Karpenter NodePool and EC2NodeClass for the eks-platform cluster
+type: application
+version: 0.1.0
