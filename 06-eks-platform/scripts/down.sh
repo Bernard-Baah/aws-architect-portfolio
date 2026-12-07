@@ -9,9 +9,9 @@ cd "$(dirname "$0")/../infra"
 # Terraform state and would block the VPC from deleting. Later phases add
 # them, so remove them first.
 if kubectl get svc -A >/dev/null 2>&1; then
-  kubectl get svc -A -o json \
-    | jq -r '.items[] | select(.spec.type=="LoadBalancer") | "\(.metadata.namespace) \(.metadata.name)"' \
-    | while read -r ns svc; do kubectl -n "$ns" delete svc "$svc"; done
+  # kubectl's own jsonpath, so no jq is needed on the laptop.
+  kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' \
+    | while read -r ns svc; do [ -n "$svc" ] && kubectl -n "$ns" delete svc "$svc"; done
 fi
 
 terraform destroy
