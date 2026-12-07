@@ -93,7 +93,7 @@ locals {
   owned_by_pool = { StringEquals = { "aws:ResourceTag/${local.cluster_tag}" = "owned" }, StringLike = { "aws:ResourceTag/karpenter.sh/nodepool" = "*" } }
   request_tags = {
     StringEquals = {
-      "aws:RequestTag/${local.cluster_tag}"        = "owned"
+      "aws:RequestTag/${local.cluster_tag}" = "owned"
       "aws:RequestTag/eks:eks-cluster-name" = var.name
     }
     StringLike = { "aws:RequestTag/karpenter.sh/nodepool" = "*" }
@@ -167,8 +167,8 @@ locals {
         Resource = local.instance_profile
         Condition = {
           StringEquals = {
-            "aws:RequestTag/${local.cluster_tag}"            = "owned"
-            "aws:RequestTag/eks:eks-cluster-name"           = var.name
+            "aws:RequestTag/${local.cluster_tag}"          = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"          = var.name
             "aws:RequestTag/topology.kubernetes.io/region" = var.region
           }
           StringLike = { "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass" = "*" }
@@ -181,10 +181,10 @@ locals {
         Resource = local.instance_profile
         Condition = {
           StringEquals = {
-            "aws:ResourceTag/${local.cluster_tag}"            = "owned"
+            "aws:ResourceTag/${local.cluster_tag}"          = "owned"
             "aws:ResourceTag/topology.kubernetes.io/region" = var.region
-            "aws:RequestTag/${local.cluster_tag}"             = "owned"
-            "aws:RequestTag/eks:eks-cluster-name"            = var.name
+            "aws:RequestTag/${local.cluster_tag}"           = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"           = var.name
             "aws:RequestTag/topology.kubernetes.io/region"  = var.region
           }
           StringLike = {
@@ -200,7 +200,7 @@ locals {
         Resource = local.instance_profile
         Condition = {
           StringEquals = {
-            "aws:ResourceTag/${local.cluster_tag}"            = "owned"
+            "aws:ResourceTag/${local.cluster_tag}"          = "owned"
             "aws:ResourceTag/topology.kubernetes.io/region" = var.region
           }
           StringLike = { "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass" = "*" }
