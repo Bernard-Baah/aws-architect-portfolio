@@ -48,3 +48,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "public_subnet_tags" {
+  description = "Extra tags for the public subnets only (e.g. kubernetes.io/role/elb)"
+  type        = map(string)
+  default     = {}
+}
+
+variable "app_subnet_tags" {
+  description = "Extra tags for the private app subnets only (e.g. kubernetes.io/role/internal-elb)"
+  type        = map(string)
+  default     = {}
+}

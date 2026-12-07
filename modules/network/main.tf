@@ -60,7 +60,7 @@ resource "aws_subnet" "public" {
   availability_zone       = local.azs[count.index]
   map_public_ip_on_launch = false # only the ALB and NAT live here; nothing needs auto public IPs
 
-  tags = merge(var.tags, {
+  tags = merge(var.tags, var.public_subnet_tags, {
     Name = "${var.name}-public-${local.azs[count.index]}"
     Tier = "public"
   })
@@ -73,7 +73,7 @@ resource "aws_subnet" "app" {
   cidr_block        = local.app_cidrs[count.index]
   availability_zone = local.azs[count.index]
 
-  tags = merge(var.tags, {
+  tags = merge(var.tags, var.app_subnet_tags, {
     Name = "${var.name}-app-${local.azs[count.index]}"
     Tier = "app"
   })
