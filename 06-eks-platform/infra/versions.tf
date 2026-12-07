@@ -52,16 +52,23 @@ provider "aws" {
   }
 }
 
-# Helm talks to the cluster with a short-lived token for the same assumed
-# admin role Terraform uses (the cluster creator), so no kubeconfig is needed.
-data "aws_eks_cluster_auth" "this" {
-  name = aws_eks_cluster.this.name
+# Helm gets a fresh EKS token each time it connects, for the same landing-zone
+# admin role Terraform assumes (the cluster creator). A token from the
+# aws_eks_cluster_auth data source is minted at plan time and lasts 15
+# minutes, so it had expired by the time a fresh cluster (about 15 minutes to
+# build) reached the Helm step. exec runs at apply time instead.
+locals {
+  admin_role_arn = "arn:aws:iam::${data.terraform_remote_state.org.outputs.account_ids["dev"]}:role/${data.terraform_remote_state.org.outputs.admin_role_name}"
 }
 
 provider "helm" {
   kubernetes = {
     host                   = aws_eks_cluster.this.endpoint
     cluster_ca_certificate = base64decode(aws_eks_cluster.this.certificate_authority[0].data)
-    token                  = data.aws_eks_cluster_auth.this.token
+    exec = {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args        = ["eks", "get-token", "--cluster-name", aws_eks_cluster.this.name, "--region", var.region, "--role-arn", local.admin_role_arn]
+    }
   }
 }
