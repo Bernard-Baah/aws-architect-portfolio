@@ -319,10 +319,16 @@ resource "helm_release" "karpenter" {
     }
   })]
 
+  # Explicit so `terraform destroy` removes Karpenter (and lets it clean up)
+  # before any of the network, add-ons or IAM it needs to reach AWS.
   depends_on = [
     aws_eks_pod_identity_association.karpenter,
     aws_iam_role_policy_attachment.karpenter,
+    aws_sqs_queue_policy.karpenter,
+    aws_cloudwatch_event_target.karpenter,
+    aws_eks_addon.before_nodes,
     aws_eks_addon.coredns,
+    module.network,
   ]
 }
 
