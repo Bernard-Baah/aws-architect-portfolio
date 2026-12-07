@@ -12,7 +12,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 ## Plan
 | Phase | Build | Result to measure | Status |
 |---|---|---|---|
-| 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity agent; Karpenter next | `terraform apply` → healthy in _X_ min; zero long-lived keys | 🚧 in progress |
+| 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity agent; Karpenter next | Built from nothing in **~15 min**; 2 nodes Ready, add-ons ACTIVE, in-cluster DNS OK; zero long-lived keys | 🚧 Karpenter next |
 | 2. GitOps | Helm charts, ArgoCD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | ⬜ |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
@@ -59,5 +59,12 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 ## Results
 | Measurement | Result |
 |---|---|
-| `terraform apply` → healthy | _pending first run_ |
+| First build, `yes` → `Apply complete` (47 resources) | **~15 min** (2026-12-05; timed by hand, see below) |
+| Health after build | 2/2 nodes `Ready` (v1.36.5, AL2023), all add-ons `ACTIVE`, CoreDNS rolled out, in-cluster DNS lookup OK |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
+
+## What broke, and the fix
+- **kubectl timed out against a healthy cluster.** The errors showed kubectl dialing an IPv6 address (`2607:7700:…`) for an IPv4-only EKS endpoint: the home network reaches IPv4 sites through NAT64, so traffic left from a carrier IPv4 pool, not the `/32` that `checkip` reported, and the endpoint's CIDR allow-list dropped it. IPv6 CIDRs can't be added to an IPv4 cluster's allow-list, so the fix was `api_allowed_cidrs = ["0.0.0.0/0"]`, with IAM auth plus access entries still gating every request. Lesson: check the path a client actually takes before locking down by source IP.
+- **Subnet tags flip-flopped on every apply.** The Kubernetes subnet tags were separate `aws_ec2_tag` resources while the shared module's `aws_subnet` owned the full tag map, so each apply removed what the other added. Fixed by giving `modules/network` per-tier tag inputs and dropping the tag resources with `removed { lifecycle { destroy = false } }` (no tag is deleted on the way).
+- **The `up.sh` timer counted time spent reading the plan.** It now plans to a file, asks for approval, and starts the clock only after `yes`.
+- **The cluster ran for ~25 h** between sessions (≈ $4) because a credential expiry stopped the run before teardown. Rule now: `./scripts/down.sh` at the end of every session, even a failed one.

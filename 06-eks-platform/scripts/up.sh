@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Builds the cluster and times it from `terraform apply` to "healthy":
-# every node Ready, every managed add-on ACTIVE, CoreDNS answering.
+# Builds the cluster and times it from approval to "healthy": every node
+# Ready, every managed add-on ACTIVE, CoreDNS answering from inside a pod.
+# The timer starts after you approve the plan, so reading it isn't counted.
 # Usage: ./scripts/up.sh            (run from 06-eks-platform/)
 set -euo pipefail
 cd "$(dirname "$0")/../infra"
 
+terraform plan -out=up.tfplan
+read -r -p "Apply this plan? Type 'yes': " answer
+[ "$answer" = "yes" ] || { echo "Cancelled."; rm -f up.tfplan; exit 1; }
+
 start=$(date +%s)
-terraform apply
+terraform apply up.tfplan
+rm -f up.tfplan
 applied=$(date +%s)
 
 name=$(terraform output -raw cluster_name)
@@ -21,8 +27,13 @@ done
 kubectl -n kube-system rollout status deployment/coredns --timeout=5m
 
 # DNS from inside the cluster proves CNI + CoreDNS + kube-proxy all work.
-kubectl run dns-check --image=busybox:1.36 --restart=Never --rm -i --quiet \
+# The pod exits 0 only if the lookup succeeds.
+kubectl delete pod dns-check --ignore-not-found >/dev/null
+kubectl run dns-check --image=busybox:1.36 --restart=Never \
   -- nslookup kubernetes.default.svc.cluster.local >/dev/null
+kubectl wait pod/dns-check --for=jsonpath='{.status.phase}'=Succeeded --timeout=2m
+kubectl delete pod dns-check >/dev/null
+echo "In-cluster DNS: OK"
 
 end=$(date +%s)
 echo
