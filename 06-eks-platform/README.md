@@ -13,7 +13,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 ## Plan
 | Phase | Build | Result to measure | Status |
 |---|---|---|---|
-| 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity agent; Karpenter next | Built from nothing in **~15 min**; 2 nodes Ready, add-ons ACTIVE, in-cluster DNS OK; zero long-lived keys | 🚧 Karpenter next |
+| 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
 | 2. GitOps | Helm charts, ArgoCD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | ⬜ |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
@@ -71,8 +71,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 |---|---|
 | First build, `yes` → `Apply complete` (47 resources) | **~15 min** (2026-12-05; timed by hand, see below) |
 | Health after build | 2/2 nodes `Ready` (v1.36.5, AL2023), all add-ons `ACTIVE`, CoreDNS rolled out, in-cluster DNS lookup OK |
-| Karpenter scale-out (5 × 1 vCPU pods → Running on a new Spot node) | _pending_ |
-| Karpenter scale-in (pods gone → node removed) | _pending_ |
+| Karpenter scale-out (5 × 1 vCPU pods → all Running) | **37 s**: 2 Spot nodes launched in 2 AZs (c8i-flex.xlarge in us-east-1a, c6a.xlarge in us-east-1b), price-picked by Karpenter |
+| Karpenter scale-in (pods gone → nodes terminated) | **127 s** (the 1-minute `consolidateAfter` wait + drain and terminate) |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
