@@ -25,6 +25,8 @@ for a in $(aws eks list-addons --cluster-name "$name" --region "$region" --profi
   aws eks wait addon-active --cluster-name "$name" --addon-name "$a" --region "$region" --profile lz-dev
 done
 kubectl -n kube-system rollout status deployment/coredns --timeout=5m
+kubectl -n kube-system rollout status deployment/karpenter --timeout=5m
+kubectl get nodepool default >/dev/null && echo "Karpenter: controller ready, NodePool present"
 
 # DNS from inside the cluster proves CNI + CoreDNS + kube-proxy all work.
 # The pod exits 0 only if the lookup succeeds.

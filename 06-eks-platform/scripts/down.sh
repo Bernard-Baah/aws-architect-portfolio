@@ -14,4 +14,12 @@ if kubectl get svc -A >/dev/null 2>&1; then
     | while read -r ns svc; do [ -n "$svc" ] && kubectl -n "$ns" delete svc "$svc"; done
 fi
 
+# Nodes Karpenter launched aren't in Terraform state either; they'd keep the
+# subnets and security group busy. Deleting the NodePool drains and
+# terminates them before Terraform removes Karpenter itself.
+if kubectl get nodepools >/dev/null 2>&1; then
+  kubectl delete nodepools --all --wait=true
+  kubectl wait --for=delete nodeclaims --all --timeout=10m || true
+fi
+
 terraform destroy
