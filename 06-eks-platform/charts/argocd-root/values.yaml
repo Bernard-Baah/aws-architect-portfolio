@@ -1,0 +1,4 @@
+# Set by Terraform (infra/argocd.tf).
+repoURL: ""
+targetRevision: main
+path: 06-eks-platform/gitops/apps
