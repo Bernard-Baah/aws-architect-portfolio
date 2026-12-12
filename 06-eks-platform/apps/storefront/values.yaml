@@ -1,0 +1,16 @@
+# Change these in a pull request; Argo CD rolls them out after the merge.
+message: "Deployed by a merge: Argo CD rolled this out"
+version: "1.1.0"
+
+replicas: 2
+
+image:
+  repository: nginxinc/nginx-unprivileged
+  tag: "1.28-alpine"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
