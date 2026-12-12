@@ -1,0 +1,20 @@
+# The app of apps: every Application manifest in gitops/apps becomes an app.
+# Adding a file there (by pull request) is how anything new reaches the cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: {{ required "repoURL is required" .Values.repoURL | quote }}
+    targetRevision: {{ .Values.targetRevision | quote }}
+    path: {{ .Values.path | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true    # an app removed from Git is removed from the cluster
+      selfHeal: true # an app edited by hand is put back

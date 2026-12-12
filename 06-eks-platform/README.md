@@ -5,16 +5,16 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | Folder | What lives there |
 |---|---|
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
-| `gitops/` | ArgoCD app-of-apps (phase 2) |
-| `apps/` | Helm charts for the sample tenant apps (phase 2) |
-| `charts/` | `karpenter-nodepool`: the default NodePool and EC2NodeClass |
+| `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
+| `apps/` | Helm charts for the tenant apps (`storefront` so far) |
+| `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
 | `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh` (Karpenter test), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
 |---|---|---|---|
 | 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
-| 2. GitOps | Helm charts, ArgoCD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | ⬜ |
+| 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | 🚧 built, test pending |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
@@ -47,6 +47,24 @@ aws_eks_cluster   API endpoint: private for nodes, public for kubectl (IAM auth,
 - **Karpenter IAM from the source.** The controller policy follows Karpenter's own v1.15 CloudFormation template statement by statement, scoped by cluster and NodePool tags, and reaches AWS through a Pod Identity association rather than an IRSA trust policy.
 - **Cheap by default.** One NAT gateway, Spot nodes across two instance types, 7-day control plane log retention, and the whole stack is destroyed after each session.
 
+## Phase 2: GitOps with Argo CD
+```
+Terraform ─ installs ─▶ Argo CD 3.6 (system nodes) + Application "root"
+                                   │ watches main: 06-eks-platform/gitops/apps
+                                   ▼
+                        Application "storefront" ─▶ Helm chart apps/storefront
+                                                     ns storefront: 2 pods across AZs
+```
+- **Terraform stops at the platform.** It installs Argo CD and one root Application, nothing else. Every app after that is a file in `gitops/apps/` and a chart in `apps/`, so the only way to change what runs is a merged pull request.
+- **App of apps.** The root Application deploys every manifest in `gitops/apps/`; adding an app is adding a file.
+- **Self-heal and prune on every app.** A `kubectl edit` is reverted to what Git says, and an app removed from Git is removed from the cluster.
+- **A hardened sample app.** `storefront` runs unprivileged nginx with a read-only root filesystem, all capabilities dropped, a seccomp profile and zone spreading; a checksum annotation rolls the pods when the page changes.
+- **Git checked about every minute** (`timeout.reconciliation: 60s`), because Argo CD is only reachable through port-forward, so GitHub webhooks can't reach it.
+
+Argo CD UI: `kubectl -n argocd port-forward svc/argocd-server 8080:80`, then http://localhost:8080 as `admin` with the password from `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
+
+Tests: `./scripts/gitops-test.sh drift` (scale to 0 and rewrite the page by hand, time the revert) and `./scripts/gitops-test.sh deploy` (run after merging a change to `apps/storefront/values.yaml`, time until it's live).
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -73,6 +91,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Health after build | 2/2 nodes `Ready` (v1.36.5, AL2023), all add-ons `ACTIVE`, CoreDNS rolled out, in-cluster DNS lookup OK |
 | Karpenter scale-out (5 × 1 vCPU pods → all Running) | **37 s**: 2 Spot nodes launched in 2 AZs (c8i-flex.xlarge in us-east-1a, c6a.xlarge in us-east-1b), price-picked by Karpenter |
 | Karpenter scale-in (pods gone → nodes terminated) | **127 s** (the 1-minute `consolidateAfter` wait + drain and terminate) |
+| GitOps: hand edit (scale to 0 + page rewrite) reverted | _pending_ |
+| GitOps: merge → change live | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
