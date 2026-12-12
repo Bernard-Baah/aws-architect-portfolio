@@ -1,6 +1,6 @@
 # Change these in a pull request; Argo CD rolls them out after the merge.
-message: "Hello from the eks-platform storefront"
-version: "1.0.0"
+message: "Deployed by a merge: Argo CD rolled this out"
+version: "1.1.0"
 
 replicas: 2
 
