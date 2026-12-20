@@ -12,7 +12,7 @@ app=storefront
 ns=storefront
 
 argo() { kubectl -n argocd get application "$app" -o jsonpath="$1"; }
-page() { kubectl -n "$ns" exec deploy/"$app" -- wget -qO- http://localhost:8080/ | sed -n 's:.*<h1>\(.*\)</h1>.*:\1:p;s:.*<p>\(version .*\)</p>.*:\1:p'; }
+page() { kubectl -n "$ns" exec deploy/"$app" -- wget -qO- http://127.0.0.1:8080/ | sed -n 's:.*<h1>\(.*\)</h1>.*:\1:p;s:.*<p>\(version .*\)</p>.*:\1:p'; }
 
 case "${1:-}" in
   drift)
