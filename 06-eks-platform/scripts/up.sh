@@ -4,6 +4,11 @@
 # The timer starts after you approve the plan, so reading it isn't counted.
 # Usage: ./scripts/up.sh            (run from 06-eks-platform/)
 set -euo pipefail
+# Keep the Mac awake for the whole run: a sleeping laptop drops Wi-Fi and
+# the AWS session mid-apply, which leaves a stale state lock behind.
+if [ -z "${UNDER_CAFFEINATE:-}" ] && command -v caffeinate >/dev/null; then
+  UNDER_CAFFEINATE=1 exec caffeinate -dims "$0" "$@"
+fi
 cd "$(dirname "$0")/../infra"
 
 terraform plan -out=up.tfplan
