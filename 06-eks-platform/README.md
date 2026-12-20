@@ -14,7 +14,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | Phase | Build | Result to measure | Status |
 |---|---|---|---|
 | 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
-| 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Deploy by merge only; live edits reverted | 🚧 built, test pending |
+| 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
@@ -88,11 +88,12 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Measurement | Result |
 |---|---|
 | First build, `yes` → `Apply complete` (47 resources) | **~15 min** (2026-12-05; timed by hand, see below) |
+| Full platform build, `yes` → healthy (cluster, Karpenter, Argo CD, app synced from Git) | **16 min 20 s** (`up.sh`, 2026-12-20) |
 | Health after build | 2/2 nodes `Ready` (v1.36.5, AL2023), all add-ons `ACTIVE`, CoreDNS rolled out, in-cluster DNS lookup OK |
 | Karpenter scale-out (5 × 1 vCPU pods → all Running) | **37 s**: 2 Spot nodes launched in 2 AZs (c8i-flex.xlarge in us-east-1a, c6a.xlarge in us-east-1b), price-picked by Karpenter |
 | Karpenter scale-in (pods gone → nodes terminated) | **127 s** (the 1-minute `consolidateAfter` wait + drain and terminate) |
-| GitOps: hand edit (scale to 0 + page rewrite) reverted | _pending_ |
-| GitOps: merge → change live | _pending_ |
+| GitOps: hand edit (scaled to 0 + page rewritten with `kubectl`) | **Reverted by Argo CD self-heal in 12 s**: 2/2 replicas back, page back to what Git says |
+| GitOps: merge → change live (PR #63, storefront 1.0.0 → 1.1.0) | **1 min 42 s** from the merge (17:31:35 UTC) to Argo CD's sync finishing (17:33:17 UTC); no `kubectl`, no pipeline credentials to the cluster |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
@@ -100,5 +101,6 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 - **Subnet tags flip-flopped on every apply.** The Kubernetes subnet tags were separate `aws_ec2_tag` resources while the shared module's `aws_subnet` owned the full tag map, so each apply removed what the other added. Fixed by giving `modules/network` per-tier tag inputs and dropping the tag resources with `removed { lifecycle { destroy = false } }` (no tag is deleted on the way).
 - **The `up.sh` timer counted time spent reading the plan.** It now plans to a file, asks for approval, and starts the clock only after `yes`.
 - **Karpenter's Helm install failed with "the server has asked for the client to provide credentials".** The Helm provider used a token from `aws_eks_cluster_auth`, which is created at plan time and lasts 15 minutes; a fresh cluster takes about 15 minutes, so the token had expired when Helm ran. The provider now runs `aws eks get-token` at connect time (exec auth) for the same admin role.
+- **The GitOps page check said "connection refused" while the app was Healthy.** busybox `wget` in the pod resolved `localhost` to `::1`, and nginx-unprivileged listens on IPv4 only (its entrypoint can't add the IPv6 listener on a read-only root filesystem), while the readiness probes hit the pod IP over IPv4. The test now uses `127.0.0.1`.
 - **Teardown hung on Karpenter's EC2NodeClass.** `terraform destroy` ran the Helm uninstall in parallel with the rest of the teardown; Karpenter's calls to EC2 and SQS started timing out, so its finalizer couldn't delete the instance profile it had created and the uninstall hit Helm's 5-minute limit. Recovered by clearing the finalizer, deleting the profile by hand, and re-running destroy. Fixed by having `down.sh` delete the EC2NodeClass while everything is still up, and by making the Karpenter release depend explicitly on the network, add-ons, queue and IAM so it is always removed first.
 - **The cluster ran for ~25 h** between sessions (≈ $4) because a credential expiry stopped the run before teardown. Rule now: `./scripts/down.sh` at the end of every session, even a failed one.
