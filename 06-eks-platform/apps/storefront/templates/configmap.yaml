@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-page
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+data:
+  index.html: |
+    <!doctype html>
+    <html>
+      <head><title>{{ .Values.message }}</title></head>
+      <body>
+        <h1>{{ .Values.message }}</h1>
+        <p>version {{ .Values.version }}</p>
+      </body>
+    </html>

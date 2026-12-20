@@ -1,0 +1,24 @@
+# Sample tenant app, deployed from its Helm chart in apps/storefront.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: storefront
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+    targetRevision: main
+    path: 06-eks-platform/apps/storefront
+    helm:
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: storefront
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true # kubectl edits are reverted to what Git says
+    syncOptions:
+      - CreateNamespace=true

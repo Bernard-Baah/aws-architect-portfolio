@@ -73,3 +73,21 @@ variable "karpenter_cpu_limit" {
   type        = number
   default     = 8
 }
+
+variable "argocd_chart_version" {
+  description = "argo-cd Helm chart version (10.20.x ships Argo CD v3.6)"
+  type        = string
+  default     = "10.20.9"
+}
+
+variable "gitops_repo_url" {
+  description = "Git repository Argo CD deploys from (public, so no credentials)"
+  type        = string
+  default     = "https://github.com/Bernard-Baah/aws-architect-portfolio.git"
+}
+
+variable "gitops_revision" {
+  description = "Branch Argo CD tracks. A merge to it is the deploy."
+  type        = string
+  default     = "main"
+}

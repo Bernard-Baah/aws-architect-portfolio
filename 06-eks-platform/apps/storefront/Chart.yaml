@@ -1,0 +1,6 @@
+apiVersion: v2
+name: storefront
+description: Sample tenant app for the eks-platform GitOps demo (a static page served by unprivileged nginx)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
