@@ -5,7 +5,7 @@ a highly available app, a serverless pipeline, multi-region disaster recovery, a
 multi-account landing zone, and full observability with measured cost savings.
 
 Built by **Bernard Baah**, AWS data center infrastructure technician (L3 troubleshooting, rack
-deployments, fiber) and AWS Certified Cloud Practitioner. · [bernardbaah.com](https://www.bernardbaah.com)
+deployments, fiber) and AWS Certified Solutions Architect – Professional. · [bernardbaah.com](https://www.bernardbaah.com)
 
 ## Projects
 
