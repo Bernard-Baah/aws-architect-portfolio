@@ -1,0 +1,26 @@
+{{- $root := . }}
+{{- range .Values.tenants }}
+---
+# Argo CD project: a tenant's apps can deploy only into the tenant's own
+# namespace, only from the app paths, and never cluster-wide resources or
+# their own guardrails.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ .name }}
+  namespace: argocd
+spec:
+  description: Apps owned by {{ .name }}
+  sourceRepos:
+    - {{ $root.Values.repoURL }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: {{ .name }}
+  clusterResourceWhitelist: [] # no cluster-scoped resources at all
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+{{- end }}
