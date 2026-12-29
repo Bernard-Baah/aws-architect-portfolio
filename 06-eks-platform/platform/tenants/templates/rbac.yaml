@@ -1,0 +1,43 @@
+{{- range .Values.tenants }}
+---
+# What a tenant developer may do in their own namespace: run and change
+# workloads, but only read the guardrails (quota, limits, network policy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-developer
+  namespace: {{ .name }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, pods/exec, services, configmaps, secrets, serviceaccounts, persistentvolumeclaims]
+    verbs: ["*"]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: ["*"]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: ["*"]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: [events, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-developers
+  namespace: {{ .name }}
+subjects:
+  - kind: Group
+    name: {{ .group }}
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: tenant-developer
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

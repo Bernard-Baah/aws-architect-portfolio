@@ -6,7 +6,8 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 |---|---|
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
-| `apps/` | Helm charts for the tenant apps (`storefront` so far) |
+| `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
+| `platform/` | `tenants`: the platform-owned guardrails for every tenant team |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
 | `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh` (Karpenter test), `down.sh` (teardown) |
 
@@ -15,7 +16,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 |---|---|---|---|
 | 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
 | 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
-| 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards | Tenant A can't reach tenant B or exceed quota | ⬜ |
+| 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | Tenant A can't reach tenant B or exceed quota | 🚧 built, test pending |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
 | 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
@@ -65,6 +66,24 @@ Argo CD UI: `kubectl -n argocd port-forward svc/argocd-server 8080:80`, then htt
 
 Tests: `./scripts/gitops-test.sh drift` (scale to 0 and rewrite the page by hand, time the revert) and `./scripts/gitops-test.sh deploy` (run after merging a change to `apps/storefront/values.yaml`, time until it's live).
 
+## Phase 3: Multi-tenancy
+Two tenant teams share the cluster. The platform team owns the guardrails (`platform/tenants`, one list entry per team); each tenant owns only its app.
+
+| Guardrail | How | What a tenant can't do |
+|---|---|---|
+| Namespace | `tenant-a`, `tenant-b`, created by the platform chart | Create namespaces or anything cluster-wide |
+| RBAC | Role `tenant-developer` bound to the team's group (`tenant-a-devs`) | Touch another tenant; edit its own quota, limits, network policies or RBAC |
+| Quota and defaults | ResourceQuota (1 vCPU / 1 GiB requests, 10 pods, no load balancers) + LimitRange defaults | Take more than its share, or dodge the quota by leaving requests out |
+| Network | VPC CNI network policy (eBPF): default deny, allow same namespace, allow DNS only | Reach the other tenant, or the internet |
+| Pod Security | Namespace label `pod-security.kubernetes.io/enforce: restricted` | Run privileged, as root, or with extra Linux capabilities |
+| Argo CD | One AppProject per tenant: its own namespace as the only destination; quota, limits, network policy and RBAC blacklisted | Point an app at another tenant, or ship a change to its own guardrails |
+
+- **Guardrails self-heal too.** The `tenants` app runs with self-heal, so a deleted quota or network policy is put back by Argo CD, the same way as an app.
+- **Sync waves.** `tenants` is wave -1, so namespaces and projects exist before the tenants' apps sync; the apps also retry with backoff on a fresh cluster.
+- **Network policy is the CNI's own.** `enableNetworkPolicy` on the VPC CNI add-on enforces standard Kubernetes NetworkPolicies with eBPF, so there is no extra network plugin to run; kubelet health probes from the node stay allowed.
+
+Test: `./scripts/tenancy-test.sh` tries to break each guardrail (RBAC as an impersonated tenant developer, cross-tenant and internet traffic from a tenant pod, a pod over quota, a privileged pod, an Argo CD app aimed at the other tenant) and prints PASS/FAIL for each.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -94,6 +113,7 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Karpenter scale-in (pods gone → nodes terminated) | **127 s** (the 1-minute `consolidateAfter` wait + drain and terminate) |
 | GitOps: hand edit (scaled to 0 + page rewritten with `kubectl`) | **Reverted by Argo CD self-heal in 12 s**: 2/2 replicas back, page back to what Git says |
 | GitOps: merge → change live (PR #63, storefront 1.0.0 → 1.1.0) | **1 min 42 s** from the merge (17:31:35 UTC) to Argo CD's sync finishing (17:33:17 UTC); no `kubectl`, no pipeline credentials to the cluster |
+| Tenancy: guardrail checks passed | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix

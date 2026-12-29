@@ -1,0 +1,14 @@
+{{- range .Values.tenants }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .name }}
+  labels:
+    platform.bernard/tenant: {{ .name }}
+    # Pod Security Admission: reject any pod that isn't "restricted"
+    # (non-root, no privilege escalation, all capabilities dropped, seccomp).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+{{- end }}

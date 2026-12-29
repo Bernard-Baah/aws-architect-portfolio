@@ -1,11 +1,12 @@
-# Sample tenant app, deployed from its Helm chart in apps/storefront.
+# tenant-a's app, deployed from its Helm chart in apps/storefront. The
+# tenant-a project only allows the tenant-a namespace.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: storefront
   namespace: argocd
 spec:
-  project: default
+  project: tenant-a
   source:
     repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
     targetRevision: main
@@ -15,10 +16,11 @@ spec:
         - values.yaml
   destination:
     server: https://kubernetes.default.svc
-    namespace: storefront
+    namespace: tenant-a
   syncPolicy:
     automated:
       prune: true
       selfHeal: true # kubectl edits are reverted to what Git says
-    syncOptions:
-      - CreateNamespace=true
+    retry: # the tenant-a project may not exist yet on a fresh cluster
+      limit: 10
+      backoff: { duration: 15s, factor: 2, maxDuration: 3m }

@@ -1,0 +1,20 @@
+# One entry per tenant team. Adding a team is a pull request here; the
+# platform team owns this file, tenants own only their apps.
+repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+
+tenants:
+  - name: tenant-a
+    group: tenant-a-devs # Kubernetes group the team's IAM role maps to
+    quota:
+      cpu: "1"          # total CPU requests
+      memory: 1Gi       # total memory requests
+      memoryLimit: 2Gi  # total memory limits
+      pods: "10"
+  - name: tenant-b
+    group: tenant-b-devs
+    quota:
+      cpu: "1"
+      memory: 1Gi
+      memoryLimit: 2Gi
+      pods: "10"
+

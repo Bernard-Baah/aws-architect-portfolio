@@ -1,0 +1,35 @@
+{{- range .Values.tenants }}
+---
+# The tenant's share of the cluster; anything over it is refused at admission.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: {{ .name }}
+spec:
+  hard:
+    requests.cpu: {{ .quota.cpu | quote }}
+    requests.memory: {{ .quota.memory | quote }}
+    limits.memory: {{ .quota.memoryLimit | quote }}
+    pods: {{ .quota.pods | quote }}
+    services.loadbalancer: "0" # no public load balancers without the platform team
+---
+# Defaults for containers that don't set their own, so the quota can't be
+# dodged by leaving requests out.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-defaults
+  namespace: {{ .name }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        memory: 128Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+{{- end }}

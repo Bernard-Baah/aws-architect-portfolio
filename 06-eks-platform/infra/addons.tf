@@ -13,6 +13,10 @@ resource "aws_eks_addon" "before_nodes" {
   addon_name                  = each.value
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
+
+  # The VPC CNI enforces Kubernetes NetworkPolicies itself (eBPF on each
+  # pod's interface), so tenant isolation needs no extra network add-on.
+  configuration_values = each.value == "vpc-cni" ? jsonencode({ enableNetworkPolicy = "true" }) : null
 }
 
 # CoreDNS is a Deployment, so it can only go ACTIVE once nodes exist.

@@ -34,9 +34,11 @@ kubectl -n kube-system rollout status deployment/karpenter --timeout=5m
 kubectl get nodepool default >/dev/null && echo "Karpenter: controller ready, NodePool present"
 kubectl -n argocd rollout status deployment/argocd-server --timeout=5m
 echo "Waiting for Argo CD to sync the apps from Git..."
-until kubectl -n argocd get application storefront >/dev/null 2>&1; do sleep 5; done
-kubectl -n argocd wait application/storefront --for=jsonpath='{.status.health.status}'=Healthy --timeout=10m
-echo "Argo CD: storefront Synced from main and Healthy"
+for app in tenants storefront catalog; do
+  until kubectl -n argocd get application "$app" >/dev/null 2>&1; do sleep 5; done
+  kubectl -n argocd wait application/"$app" --for=jsonpath='{.status.health.status}'=Healthy --timeout=10m
+done
+echo "Argo CD: tenants, storefront (tenant-a) and catalog (tenant-b) Synced from main and Healthy"
 
 # DNS from inside the cluster proves CNI + CoreDNS + kube-proxy all work.
 # The pod exits 0 only if the lookup succeeds.

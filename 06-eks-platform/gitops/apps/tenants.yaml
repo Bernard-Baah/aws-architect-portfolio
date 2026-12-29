@@ -1,0 +1,22 @@
+# Platform guardrails for every tenant (chart: platform/tenants). Wave -1, so
+# the namespaces and Argo CD projects exist before the tenants' own apps.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenants
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+    targetRevision: main
+    path: 06-eks-platform/platform/tenants
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true # a deleted quota or network policy comes straight back

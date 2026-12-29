@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 2 tests for the storefront app, deployed by Argo CD from Git.
+# Phase 2 tests for the storefront app (tenant-a), deployed by Argo CD from Git.
 #
 #   ./scripts/gitops-test.sh drift    Change the app by hand (scale to 0,
 #                                     edit its page) and time how long Argo CD
@@ -9,7 +9,7 @@
 #                                     merged commit is live, then shows the page.
 set -euo pipefail
 app=storefront
-ns=storefront
+ns=tenant-a
 
 argo() { kubectl -n argocd get application "$app" -o jsonpath="$1"; }
 page() { kubectl -n "$ns" exec deploy/"$app" -- wget -qO- http://127.0.0.1:8080/ | sed -n 's:.*<h1>\(.*\)</h1>.*:\1:p;s:.*<p>\(version .*\)</p>.*:\1:p'; }
