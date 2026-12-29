@@ -1,0 +1,15 @@
+apiVersion: v2
+name: monitoring
+description: >-
+  Platform monitoring: Prometheus, Alertmanager and Grafana (kube-prometheus-stack),
+  blackbox probes of each tenant app, and a 99.5% availability SLO with burn-rate alerts.
+type: application
+version: 0.1.0
+# Argo CD runs `helm dependency build` when it renders this chart.
+dependencies:
+  - name: kube-prometheus-stack
+    version: 96.13.1
+    repository: https://prometheus-community.github.io/helm-charts
+  - name: prometheus-blackbox-exporter
+    version: 13.0.1
+    repository: https://prometheus-community.github.io/helm-charts

@@ -1,0 +1,10 @@
+# Grafana's sidecar loads any ConfigMap with this label as a dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-slo-dashboard
+  labels:
+    grafana_dashboard: "1"
+data:
+  tenant-slo.json: |-
+{{ .Files.Get "files/tenant-slo.json" | indent 4 }}

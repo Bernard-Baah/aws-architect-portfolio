@@ -63,6 +63,47 @@ jobs:
           done
           exit $failed
 
+  # Project 06's Helm charts are deployed by Argo CD, not Terraform, so plan
+  # never sees them. Render each one, check every manifest against the
+  # Kubernetes (and CRD) schemas, and check the alert rules' PromQL.
+  helm-charts:
+    name: helm charts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 06-eks-platform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: render
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          helm dependency build platform/monitoring
+          helm template storefront apps/storefront -n tenant-a > /tmp/out/storefront.yaml
+          helm template tenants platform/tenants              > /tmp/out/tenants.yaml
+          helm template monitoring platform/monitoring -n monitoring > /tmp/out/monitoring.yaml
+          for f in /tmp/out/*.yaml; do echo "$f: $(grep -c '^kind:' "$f") manifests"; done
+
+      - name: schema check (kubeconform)
+        run: |
+          set -euo pipefail
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar -xz -C /tmp
+          /tmp/kubeconform -strict -summary -output pretty \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -skip CustomResourceDefinition \
+            /tmp/out/*.yaml
+
+      - name: alert rules (promtool)
+        run: |
+          set -euo pipefail
+          yq 'select(.kind == "PrometheusRule" and .metadata.name == "tenant-app-slo") | .spec' /tmp/out/monitoring.yaml > /tmp/out/rules.yaml
+          grep -q 'alert: TenantAppDown' /tmp/out/rules.yaml
+          docker run --rm -v /tmp/out:/w --entrypoint promtool prom/prometheus:latest check rules /w/rules.yaml
+
   python-tests:
     name: python tests
     runs-on: ubuntu-latest

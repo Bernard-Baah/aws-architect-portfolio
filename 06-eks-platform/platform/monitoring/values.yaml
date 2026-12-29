@@ -1,0 +1,76 @@
+# --- What this chart adds on top of the stack -------------------------------
+
+# Each tenant app is probed from outside, the way a user would see it.
+probes:
+  - name: storefront
+    tenant: tenant-a
+    url: http://storefront.tenant-a.svc.cluster.local
+  - name: catalog
+    tenant: tenant-b
+    url: http://catalog.tenant-b.svc.cluster.local
+
+# 99.5% of probes succeed over 30 days: an error budget of 0.5%, about 3.6 hours.
+slo:
+  objective: 0.995
+  errorBudget: 0.005
+
+# --- kube-prometheus-stack ---------------------------------------------------
+kube-prometheus-stack:
+  fullnameOverride: kps # short names: kps-prometheus, kps-alertmanager
+
+  # EKS runs the control plane for us, so these can't be scraped. Leaving them
+  # on just produces "target down" alerts for things we don't operate.
+  kubeControllerManager: { enabled: false }
+  kubeScheduler: { enabled: false }
+  kubeEtcd: { enabled: false }
+  kubeProxy: { enabled: false }
+
+  # The webhook needs a cert-generating hook job; not worth it on a lab cluster.
+  prometheusOperator:
+    admissionWebhooks: { enabled: false }
+    tls: { enabled: false }
+
+  prometheus:
+    prometheusSpec:
+      retention: 24h # the cluster lives for hours, not weeks; no disk needed
+      # Pick up every Probe, rule and monitor, not only ones labelled for this release.
+      ruleSelectorNilUsesHelmValues: false
+      serviceMonitorSelectorNilUsesHelmValues: false
+      podMonitorSelectorNilUsesHelmValues: false
+      probeSelectorNilUsesHelmValues: false
+      podMetadata:
+        annotations:
+          karpenter.sh/do-not-disrupt: "true" # don't lose the in-memory data to consolidation
+      resources:
+        requests: { cpu: 200m, memory: 512Mi }
+        limits: { memory: 1Gi }
+
+  alertmanager:
+    alertmanagerSpec:
+      resources:
+        requests: { cpu: 20m, memory: 64Mi }
+
+  grafana:
+    fullnameOverride: grafana
+    testFramework: { enabled: false }
+    # Read-only dashboards with no login, reachable only through
+    # `kubectl port-forward` (so only by someone who already has cluster access).
+    # Password login is switched off, so this placeholder can't be used; a fixed
+    # value also stops Argo CD seeing a new random password on every sync.
+    adminPassword: login-disabled
+    grafana.ini:
+      auth:
+        disable_login_form: true
+      auth.basic:
+        enabled: false
+      auth.anonymous:
+        enabled: true
+        org_role: Viewer
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+
+# --- Blackbox exporter (does the probing) -------------------------------------
+prometheus-blackbox-exporter:
+  fullnameOverride: blackbox
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }

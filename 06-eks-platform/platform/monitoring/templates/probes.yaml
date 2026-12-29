@@ -1,0 +1,24 @@
+{{- range .Values.probes }}
+---
+# Probe {{ .name }} every 15 s through the blackbox exporter. probe_success is
+# 1 when it answers with a 2xx, 0 when it doesn't.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: {{ .name }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  jobName: tenant-apps
+  interval: 15s
+  module: http_2xx
+  prober:
+    url: blackbox.{{ $.Release.Namespace }}.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - {{ .url }}
+      labels:
+        app: {{ .name }}
+        tenant: {{ .tenant }}
+{{- end }}

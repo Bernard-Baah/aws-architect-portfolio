@@ -7,9 +7,9 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
 | `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
-| `platform/` | `tenants`: the platform-owned guardrails for every tenant team |
+| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
-| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh` (Karpenter test), `down.sh` (teardown) |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh` (one test per phase), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -17,7 +17,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
 | 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
-| 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
+| 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Alert fires in a failure test | 🚧 built, test pending |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
 | 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
 
@@ -84,6 +84,25 @@ Two tenant teams share the cluster. The platform team owns the guardrails (`plat
 
 Test: `./scripts/tenancy-test.sh` tries to break each guardrail (RBAC as an impersonated tenant developer, cross-tenant and internet traffic from a tenant pod, a pod over quota, a privileged pod, an Argo CD app aimed at the other tenant) and prints PASS/FAIL for each.
 
+## Phase 4: Observability
+`platform/monitoring` is a small wrapper chart that Argo CD deploys like everything else (a file in `gitops/apps`, nothing installed by hand):
+
+| Piece | What it does |
+|---|---|
+| kube-prometheus-stack | Prometheus, Alertmanager, Grafana, node-exporter, kube-state-metrics and the stock Kubernetes alert rules. Control-plane scrapes are off: EKS runs those components, so they can't be scraped |
+| Blackbox exporter + `Probe`s | Requests each tenant app's Service every 15 s, from outside the app, the way a user would. `probe_success` is the SLI |
+| SLO rules | Objective: 99.5% of probes succeed (0.5% error budget, about 3.6 h per 30 days). Recording rules over 5m, 30m, 1h and 6h |
+| Alerts | `TenantAppDown` (down for 1 min). `TenantAppErrorBudgetBurnFast` (page: 5m **and** 1h burn above 14.4×) and `…BurnSlow` (ticket: 30m and 6h above 6×), the multi-window burn-rate approach from Google's SRE workbook |
+| Grafana dashboard | "Tenant apps: availability SLO": availability, error budget left, burn rate against the 14.4× line, response time |
+
+Design choices:
+- **Black-box first.** The probe catches what a pod's own health check can't, like a broken Service or network policy, because it tests the path users take.
+- **The platform may watch tenants, not the reverse.** A new `allow-monitoring` policy in every tenant namespace lets in only the blackbox exporter's pods, only on the app port. Tenants still can't reach the monitoring namespace.
+- **No disk.** Prometheus keeps 24 h in memory (the cluster lives for hours) and is marked `karpenter.sh/do-not-disrupt` so consolidation doesn't wipe it.
+- **Grafana has no login to steal.** Read-only anonymous access, password login switched off, reachable only through `kubectl port-forward`.
+
+Test: `./scripts/observe-test.sh` pauses Argo CD for the storefront (its self-heal would otherwise end the outage in seconds), scales it to 0, and times the outage → `TenantAppDown` firing → Alertmanager → the fast-burn page. Then it unpauses Argo CD, which restores the app from Git, and times until the alert clears. To watch it in Grafana: `kubectl -n monitoring port-forward svc/grafana 3000:80`, then open http://127.0.0.1:3000/d/tenant-slo.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -114,6 +133,7 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | GitOps: hand edit (scaled to 0 + page rewritten with `kubectl`) | **Reverted by Argo CD self-heal in 12 s**: 2/2 replicas back, page back to what Git says |
 | GitOps: merge → change live (PR #63, storefront 1.0.0 → 1.1.0) | **1 min 42 s** from the merge (17:31:35 UTC) to Argo CD's sync finishing (17:33:17 UTC); no `kubectl`, no pipeline credentials to the cluster |
 | Tenancy: guardrail checks (`tenancy-test.sh`) | **12/12 pass** (2026-12-29): 6 RBAC checks as an impersonated tenant developer; tenant-a → tenant-b blocked (timed out after 7 s) and → internet blocked, own app reachable; 950m-CPU pod refused (`exceeded quota … used: requests.cpu=110m, limited: requests.cpu=1`); privileged pod refused by Pod Security; cross-tenant Argo CD app refused |
+| Observability: failure test (`observe-test.sh`) | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
