@@ -12,7 +12,7 @@ spec:
     requests.memory: {{ .quota.memory | quote }}
     limits.memory: {{ .quota.memoryLimit | quote }}
     pods: {{ .quota.pods | quote }}
-    services.loadbalancer: "0" # no public load balancers without the platform team
+    services.loadbalancers: "0" # no public load balancers without the platform team
 ---
 # Defaults for containers that don't set their own, so the quota can't be
 # dodged by leaving requests out.

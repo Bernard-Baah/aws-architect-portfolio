@@ -86,7 +86,7 @@ for _ in $(seq 1 20); do
   [ -n "$msg" ] && break
   sleep 3
 done
-echo "$msg" | grep -qi "not permitted" \
+echo "$msg" | grep -qiE "not permitted|do not match any of the allowed destinations" \
   && ok "Argo CD refused it: $(echo "$msg" | head -c 120)" \
   || bad "Argo CD refused it (got: ${msg:-no condition})"
 
