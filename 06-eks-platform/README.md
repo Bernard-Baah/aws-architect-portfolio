@@ -16,7 +16,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 |---|---|---|---|
 | 1. Cluster | EKS in Terraform, managed node group, managed add-ons, Pod Identity, Karpenter | Built in **~15 min**; Karpenter scales out in **37 s** and back in **127 s**; zero long-lived keys | ✅ Done |
 | 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
-| 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | Tenant A can't reach tenant B or exceed quota | 🚧 built, test pending |
+| 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, SLO alerts | Alert fires in a failure test | ⬜ |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
 | 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
@@ -113,7 +113,7 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Karpenter scale-in (pods gone → nodes terminated) | **127 s** (the 1-minute `consolidateAfter` wait + drain and terminate) |
 | GitOps: hand edit (scaled to 0 + page rewritten with `kubectl`) | **Reverted by Argo CD self-heal in 12 s**: 2/2 replicas back, page back to what Git says |
 | GitOps: merge → change live (PR #63, storefront 1.0.0 → 1.1.0) | **1 min 42 s** from the merge (17:31:35 UTC) to Argo CD's sync finishing (17:33:17 UTC); no `kubectl`, no pipeline credentials to the cluster |
-| Tenancy: guardrail checks passed | _pending_ |
+| Tenancy: guardrail checks (`tenancy-test.sh`) | **12/12 pass** (2026-12-29): 6 RBAC checks as an impersonated tenant developer; tenant-a → tenant-b blocked (timed out after 7 s) and → internet blocked, own app reachable; 950m-CPU pod refused (`exceeded quota … used: requests.cpu=110m, limited: requests.cpu=1`); privileged pod refused by Pod Security; cross-tenant Argo CD app refused |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
