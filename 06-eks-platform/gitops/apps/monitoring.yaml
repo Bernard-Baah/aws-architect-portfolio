@@ -1,0 +1,29 @@
+# Platform monitoring (Phase 4): Prometheus, Alertmanager, Grafana, blackbox
+# probes and the tenant SLO rules, from the wrapper chart in platform/monitoring.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+    targetRevision: main
+    path: 06-eks-platform/platform/monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The Prometheus operator's CRDs are too big for a client-side apply
+      # (the last-applied annotation passes the 256 KB limit).
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff: { duration: 15s, factor: 2, maxDuration: 3m }

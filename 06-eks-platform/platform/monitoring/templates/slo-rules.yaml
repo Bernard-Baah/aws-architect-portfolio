@@ -1,0 +1,57 @@
+{{- $budget := .Values.slo.errorBudget }}
+# Availability SLO for every tenant app: {{ .Values.slo.objective }} of probes succeed.
+# Burn-rate alerts follow the multi-window approach in Google's SRE workbook:
+# both a long and a short window must be over the threshold, so the alert fires
+# fast on a real outage and clears soon after it ends.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tenant-app-slo
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  groups:
+    - name: tenant-app-slo.recording
+      rules:
+        {{- range list "5m" "30m" "1h" "6h" }}
+        - record: tenant_app:availability:ratio_rate{{ . }}
+          expr: avg by (tenant, app) (avg_over_time(probe_success{job="tenant-apps"}[{{ . }}]))
+        {{- end }}
+
+    - name: tenant-app-slo.alerts
+      rules:
+        # The plain one: the app isn't answering at all.
+        - alert: TenantAppDown
+          expr: probe_success{job="tenant-apps"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`{{ $labels.app }}`}} ({{`{{ $labels.tenant }}`}}) is not answering'
+            description: 'The blackbox probe of {{`{{ $labels.instance }}`}} has failed for over a minute.'
+
+        # Page: at this rate the whole 30-day budget is gone in about 2 days.
+        - alert: TenantAppErrorBudgetBurnFast
+          expr: |
+            (1 - tenant_app:availability:ratio_rate5m) > (14.4 * {{ $budget }})
+            and
+            (1 - tenant_app:availability:ratio_rate1h) > (14.4 * {{ $budget }})
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`{{ $labels.app }}`}} ({{`{{ $labels.tenant }}`}}) is burning its error budget 14x too fast'
+            description: 'Failed probes over the last hour are above 14.4x the {{ $budget }} budget rate.'
+
+        # Ticket: slower, steady burn that would use the budget in about 5 days.
+        - alert: TenantAppErrorBudgetBurnSlow
+          expr: |
+            (1 - tenant_app:availability:ratio_rate30m) > (6 * {{ $budget }})
+            and
+            (1 - tenant_app:availability:ratio_rate6h) > (6 * {{ $budget }})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.app }}`}} ({{`{{ $labels.tenant }}`}}) is burning its error budget 6x too fast'
+            description: 'Failed probes over the last 6 hours are above 6x the {{ $budget }} budget rate.'
