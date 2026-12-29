@@ -37,6 +37,9 @@ echo "Waiting for Argo CD to sync the apps from Git..."
 for app in tenants storefront catalog; do
   until kubectl -n argocd get application "$app" >/dev/null 2>&1; do sleep 5; done
   kubectl -n argocd wait application/"$app" --for=jsonpath='{.status.health.status}'=Healthy --timeout=10m
+  # Healthy alone isn't enough: a resource that failed to apply leaves the
+  # app Healthy but OutOfSync (that's how a broken quota went unnoticed).
+  kubectl -n argocd wait application/"$app" --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m
 done
 echo "Argo CD: tenants, storefront (tenant-a) and catalog (tenant-b) Synced from main and Healthy"
 
