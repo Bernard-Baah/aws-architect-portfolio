@@ -4,9 +4,11 @@ version: "1.1.0"
 
 replicas: 2
 
+# A full version, not "1.30-alpine": the image only changes through a PR,
+# and Trivy scans it in CI before it can merge.
 image:
-  repository: nginxinc/nginx-unprivileged
-  tag: "1.28-alpine"
+  repository: nginx/nginx-unprivileged # moved from nginxinc/ in 2026
+  tag: "1.30.9-alpine"
 
 resources:
   requests:

@@ -3,8 +3,8 @@
 # Registries a tenant image may come from. busybox is the throwaway image the
 # platform's own test scripts run in tenant namespaces.
 allowedImages:
-  - nginxinc/*
-  - docker.io/nginxinc/*
+  - nginx/*
+  - docker.io/nginx/*
   - public.ecr.aws/*
   - busybox:*
   - docker.io/library/busybox:*

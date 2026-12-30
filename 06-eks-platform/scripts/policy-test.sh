@@ -58,7 +58,7 @@ expect_refused() { # description policy manifest-on-stdin
   fi
 }
 
-good=nginxinc/nginx-unprivileged:1.28-alpine
+good=nginx/nginx-unprivileged:1.30.9-alpine
 
 echo "0. Waiting for the policies to be ready..."
 kubectl wait clusterpolicy --all --for=condition=Ready --timeout=3m >/dev/null \
@@ -71,8 +71,8 @@ echo "$out" | grep -q "created (server dry run)" && ok "compliant Deployment adm
   || bad "compliant Deployment admitted: $(echo "$out" | head -3)"
 
 echo "2. Images"
-deployment latest-tag nginxinc/nginx-unprivileged:latest true yes yes | expect_refused ":latest tag" disallow-latest-tag
-deployment no-tag nginxinc/nginx-unprivileged true yes yes | expect_refused "no tag at all" disallow-latest-tag
+deployment latest-tag nginx/nginx-unprivileged:latest true yes yes | expect_refused ":latest tag" disallow-latest-tag
+deployment no-tag nginx/nginx-unprivileged true yes yes | expect_refused "no tag at all" disallow-latest-tag
 deployment other-registry ghcr.io/example/app:1.0 true yes yes | expect_refused "image from an unapproved registry" restrict-image-registries
 
 echo "3. Workload standards"
