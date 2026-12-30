@@ -1,0 +1,12 @@
+apiVersion: v2
+name: policy
+description: >-
+  Platform admission policy: Kyverno, plus the ClusterPolicies every tenant
+  workload must pass before it is admitted.
+type: application
+version: 0.1.0
+# Argo CD runs `helm dependency build` when it renders this chart.
+dependencies:
+  - name: kyverno
+    version: 3.9.2
+    repository: https://kyverno.github.io/kyverno

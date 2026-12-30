@@ -7,9 +7,9 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
 | `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
-| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts |
+| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts; `policy`: Kyverno and its admission policies |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
-| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh` (one test per phase), `down.sh` (teardown) |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh` (one test per phase), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -18,7 +18,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Outage paged in **82 s** (fast-burn page at 113 s); cleared **25 s** after Argo CD restored the app | ✅ Done |
-| 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
+| 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | 🚧 built, test pending |
 | 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
 
 ## Phase 1: the cluster
@@ -103,6 +103,30 @@ Design choices:
 
 Test: `./scripts/observe-test.sh` pauses Argo CD for the storefront (its self-heal would otherwise end the outage in seconds), scales it to 0, and times the outage → `TenantAppDown` firing → Alertmanager → the fast-burn page. Then it unpauses Argo CD, which restores the app from Git, and times until the alert clears. To watch it in Grafana: `kubectl -n monitoring port-forward svc/grafana 3000:80`, then open http://127.0.0.1:3000/d/tenant-slo.
 
+## Phase 5: Policy
+Two gates, one at each end of the path to the cluster:
+
+| Gate | Where | What it stops |
+|---|---|---|
+| **Trivy** | CI, on every pull request | A tenant app image with a CRITICAL vulnerability that has a fix (the PR can't go green, so it can't be merged and Argo CD never sees it). Also scans the app chart for critical misconfigurations |
+| **Kyverno** | The cluster, at admission | Anything that reaches the API server, whether through Argo CD, `kubectl` or a tenant's pipeline, if it breaks a policy |
+
+Kyverno policies (`platform/policy`, deployed by Argo CD; all `Enforce`, tenant namespaces only):
+
+| Policy | Rule | Why |
+|---|---|---|
+| `restrict-image-registries` | Images only from approved registries | No images from wherever a tenant happens to find them |
+| `disallow-latest-tag` | Every image has a version tag, and it isn't `:latest` | A rollback or a new node must run the same code |
+| `require-workload-standards` | Deployments/StatefulSets have the `app.kubernetes.io/name` label, a readiness probe, and a read-only root filesystem | Monitoring and network policy select on the label; a broken version never gets traffic; a compromised container can't rewrite itself |
+
+Design choices:
+- **Kyverno fills the gaps Pod Security leaves.** Pod Security "restricted" already blocks privileged and root containers, so the policies cover what it can't: where images come from, tags, probes, labels.
+- **Pod rules cover controllers too.** Kyverno applies the image rules to Deployments, StatefulSets and Jobs as well as pods, so a bad Deployment is refused before it creates a single pod, with a clear error, rather than failing later in a ReplicaSet.
+- **Fail closed.** If Kyverno is down, tenant deploys are refused rather than let through unchecked. System namespaces aren't covered, so the platform itself can always recover.
+- **Background scan.** Kyverno also checks what's already running and writes PolicyReports, so a policy added later shows what it would have caught.
+
+Test: `./scripts/policy-test.sh`, as an impersonated tenant developer, dry-runs a compliant Deployment (admitted) and six that each break one rule (`:latest`, no tag, unapproved registry, no readiness probe, writable root, no label), plus a bare pod from an unapproved registry, and checks that the running tenant apps pass every policy in Kyverno's reports.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -135,6 +159,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Tenancy: guardrail checks (`tenancy-test.sh`) | **12/12 pass** (2026-12-29): 6 RBAC checks as an impersonated tenant developer; tenant-a → tenant-b blocked (timed out after 7 s) and → internet blocked, own app reachable; 950m-CPU pod refused (`exceeded quota … used: requests.cpu=110m, limited: requests.cpu=1`); privileged pod refused by Pod Security; cross-tenant Argo CD app refused |
 | Observability: failure test (`observe-test.sh`) | 2026-12-30 00:05 UTC, storefront scaled to 0: `TenantAppDown` firing in Prometheus at **+82 s** (1-min rule, 15 s probes), in Alertmanager at **+84 s**; `TenantAppErrorBudgetBurnFast` page at **+113 s**. Argo CD unpaused → app ready in 2 s, alert resolved in **25 s** |
 | Full build with monitoring, `yes` → healthy | **21 min 31 s** (`up.sh`, 2026-12-29; monitoring adds about 5 min) |
+| Policy: admission checks (`policy-test.sh`) | _pending_ |
+| Policy: CI fails on a critical CVE | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix

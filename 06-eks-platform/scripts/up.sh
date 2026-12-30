@@ -34,14 +34,14 @@ kubectl -n kube-system rollout status deployment/karpenter --timeout=5m
 kubectl get nodepool default >/dev/null && echo "Karpenter: controller ready, NodePool present"
 kubectl -n argocd rollout status deployment/argocd-server --timeout=5m
 echo "Waiting for Argo CD to sync the apps from Git..."
-for app in tenants storefront catalog monitoring; do
+for app in tenants policy storefront catalog monitoring; do
   until kubectl -n argocd get application "$app" >/dev/null 2>&1; do sleep 5; done
   kubectl -n argocd wait application/"$app" --for=jsonpath='{.status.health.status}'=Healthy --timeout=10m
   # Healthy alone isn't enough: a resource that failed to apply leaves the
   # app Healthy but OutOfSync (that's how a broken quota went unnoticed).
   kubectl -n argocd wait application/"$app" --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m
 done
-echo "Argo CD: tenants, storefront (tenant-a), catalog (tenant-b) and monitoring Synced from main and Healthy"
+echo "Argo CD: tenants, policy, storefront (tenant-a), catalog (tenant-b) and monitoring Synced from main and Healthy"
 
 # DNS from inside the cluster proves CNI + CoreDNS + kube-proxy all work.
 # The pod exits 0 only if the lookup succeeds.

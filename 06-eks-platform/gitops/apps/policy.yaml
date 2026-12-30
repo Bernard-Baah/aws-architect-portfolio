@@ -1,0 +1,27 @@
+# Platform admission policy (Phase 5): Kyverno and the ClusterPolicies every
+# tenant workload must pass, from the wrapper chart in platform/policy.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: policy
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+    targetRevision: main
+    path: 06-eks-platform/platform/policy
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # Kyverno's CRDs are too big for a client-side apply
+      - SkipDryRunOnMissingResource=true
+    retry: # policies are refused until Kyverno's own webhook is up
+      limit: 10
+      backoff: { duration: 15s, factor: 2, maxDuration: 3m }
