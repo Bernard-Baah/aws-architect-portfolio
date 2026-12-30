@@ -73,8 +73,8 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Error budget left",
-      "description": "How much of the 0.5% error budget is unspent over the selected range. Below 0 means the SLO is missed.",
+      "title": "30-day error budget left",
+      "description": "Share of the 30-day error budget (0.5% of 30 days, about 3.6 h) still unspent, counting only the failures in the selected range. Each minute of outage uses about 0.5%.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -91,7 +91,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "1 - (1 - avg by (app) (avg_over_time(probe_success{job=\"tenant-apps\"}[$__range]))) / 0.005",
+          "expr": "1 - ((1 - avg by (app) (avg_over_time(probe_success{job=\"tenant-apps\"}[$__range]))) * $__range_s / (30 * 86400)) / 0.005",
           "legendFormat": "{{app}}",
           "refId": "A"
         }
