@@ -1,0 +1,157 @@
+{{- $images := join " | " .Values.allowedImages }}
+# Every policy here applies only to tenant namespaces (the ones the tenants
+# chart labels platform.bernard/tenant), and refuses (Enforce) rather than
+# just reporting. Pod rules are also applied by Kyverno to Deployments,
+# StatefulSets, Jobs and so on, so a bad Deployment is refused before it
+# creates any pods.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: Restrict image registries
+    policies.kyverno.io/description: Tenant images must come from a registry the platform team has approved.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  background: true
+  rules:
+    - name: approved-registries-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "Image not from an approved registry. Allowed: {{ $images }}"
+        pattern:
+          spec:
+            =(initContainers):
+              - image: "{{ $images }}"
+            containers:
+              - image: "{{ $images }}"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow the latest tag
+    policies.kyverno.io/description: >-
+      An image must name a version. ":latest" (or no tag) can change under a
+      running app, so a rollback or a new node may run different code.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "Every image needs a version tag (for example nginx:1.28)."
+        pattern:
+          spec:
+            =(initContainers):
+              - image: "*:*"
+            containers:
+              - image: "*:*"
+    - name: no-latest-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "The :latest tag isn't allowed; pin a version."
+        pattern:
+          spec:
+            =(initContainers):
+              - image: "!*:latest"
+            containers:
+              - image: "!*:latest"
+---
+# Long-running workloads only (not one-off pods), so these are written
+# against Deployments and StatefulSets directly.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-workload-standards
+  annotations:
+    policies.kyverno.io/title: Require workload standards
+    policies.kyverno.io/description: >-
+      Deployments and StatefulSets must carry the app label (monitoring and
+      network policy select on it), have a readiness probe (so a broken
+      version never gets traffic), and run with a read-only root filesystem.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  background: true
+  rules:
+    - name: require-app-label
+      match:
+        any:
+          - resources:
+              kinds: [Deployment, StatefulSet]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "The workload and its pods need the label app.kubernetes.io/name."
+        pattern:
+          metadata:
+            labels:
+              app.kubernetes.io/name: "?*"
+          spec:
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: "?*"
+    - name: require-readiness-probe
+      match:
+        any:
+          - resources:
+              kinds: [Deployment, StatefulSet]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "Every container needs a readinessProbe."
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  # The API server fills in periodSeconds (default 10) for any
+                  # probe that exists, so this passes only if a probe is set.
+                  - readinessProbe:
+                      periodSeconds: ">0"
+    - name: require-read-only-root
+      match:
+        any:
+          - resources:
+              kinds: [Deployment, StatefulSet]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.bernard/tenant, operator: Exists }
+      validate:
+        failureAction: Enforce
+        message: "Every container needs securityContext.readOnlyRootFilesystem: true."
+        pattern:
+          spec:
+            template:
+              spec:
+                containers:
+                  - securityContext:
+                      readOnlyRootFilesystem: true

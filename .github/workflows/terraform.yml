@@ -82,9 +82,11 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/out
           helm dependency build platform/monitoring
+          helm dependency build platform/policy
           helm template storefront apps/storefront -n tenant-a > /tmp/out/storefront.yaml
           helm template tenants platform/tenants              > /tmp/out/tenants.yaml
           helm template monitoring platform/monitoring -n monitoring > /tmp/out/monitoring.yaml
+          helm template policy platform/policy -n kyverno     > /tmp/out/policy.yaml
           for f in /tmp/out/*.yaml; do echo "$f: $(grep -c '^kind:' "$f") manifests"; done
 
       - name: schema check (kubeconform)
@@ -103,6 +105,51 @@ jobs:
           yq 'select(.kind == "PrometheusRule" and .metadata.name == "tenant-app-slo") | .spec' /tmp/out/monitoring.yaml > /tmp/out/rules.yaml
           grep -q 'alert: TenantAppDown' /tmp/out/rules.yaml
           docker run --rm -v /tmp/out:/w --entrypoint promtool prom/prometheus:latest check rules /w/rules.yaml
+
+  # The tenant apps' images and chart, scanned before Argo CD can deploy them:
+  # any CRITICAL vulnerability that has a fix fails the pull request.
+  image-scan:
+    name: image scan (trivy)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 06-eks-platform
+    env:
+      TRIVY: aquasec/trivy:0.77.0 # pinned; never a floating tag for a security tool
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: images the tenant apps run
+        run: |
+          set -euo pipefail
+          helm template storefront apps/storefront \
+            | sed -n 's/^ *image: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' | sort -u > /tmp/images.txt
+          cat /tmp/images.txt
+          [ -s /tmp/images.txt ]
+
+      - name: vulnerabilities (CRITICAL with a fix available fails the build)
+        run: |
+          set -uo pipefail
+          failed=0
+          for img in $(cat /tmp/images.txt); do
+            echo "::group::$img"
+            docker run --rm "$TRIVY" image --no-progress --scanners vuln \
+              --severity HIGH,CRITICAL --ignore-unfixed "$img"
+            if ! docker run --rm "$TRIVY" image --no-progress --scanners vuln --quiet \
+                 --severity CRITICAL --ignore-unfixed --exit-code 1 "$img" >/dev/null; then
+              echo "::error title=Critical vulnerability::$img has a CRITICAL CVE with a fix available"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $failed
+
+      - name: chart misconfigurations (CRITICAL fails the build)
+        run: |
+          docker run --rm -v "$PWD/apps:/src:ro" "$TRIVY" config --severity HIGH,CRITICAL --exit-code 0 /src
+          docker run --rm -v "$PWD/apps:/src:ro" "$TRIVY" config --severity CRITICAL --exit-code 1 --quiet /src
 
   python-tests:
     name: python tests

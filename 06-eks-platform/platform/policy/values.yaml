@@ -1,0 +1,32 @@
+# --- What tenant workloads must look like ------------------------------------
+
+# Registries a tenant image may come from. busybox is the throwaway image the
+# platform's own test scripts run in tenant namespaces.
+allowedImages:
+  - nginx/*
+  - docker.io/nginx/*
+  - public.ecr.aws/*
+  - busybox:*
+  - docker.io/library/busybox:*
+
+# --- Kyverno -----------------------------------------------------------------
+kyverno:
+  # Helm hooks that Argo CD would run on every sync or block deletion with.
+  # The cluster is rebuilt from scratch each session, so there's nothing to
+  # migrate, and teardown deletes the whole cluster.
+  crds:
+    migration: { enabled: false }
+  webhooksCleanup: { enabled: false }
+
+  admissionController:
+    container:
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+  backgroundController:
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+  cleanupController:
+    enabled: false # no cleanup policies here
+  reportsController:
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }

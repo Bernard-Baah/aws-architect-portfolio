@@ -7,9 +7,9 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
 | `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
-| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts |
+| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts; `policy`: Kyverno and its admission policies |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
-| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh` (one test per phase), `down.sh` (teardown) |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh` (one test per phase), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -18,7 +18,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 2. GitOps | Helm chart for a sample app, Argo CD app-of-apps, Git as the only path to the cluster | Merge → live in **1 min 42 s**; hand edits reverted in **12 s** | ✅ Done |
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Outage paged in **82 s** (fast-burn page at 113 s); cleared **25 s** after Argo CD restored the app | ✅ Done |
-| 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | ⬜ |
+| 5. Policy | Kyverno policies, Trivy scanning in CI | Bad deploy blocked; CI fails on a critical CVE | 🚧 built, test pending |
 | 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
 
 ## Phase 1: the cluster
@@ -103,6 +103,30 @@ Design choices:
 
 Test: `./scripts/observe-test.sh` pauses Argo CD for the storefront (its self-heal would otherwise end the outage in seconds), scales it to 0, and times the outage → `TenantAppDown` firing → Alertmanager → the fast-burn page. Then it unpauses Argo CD, which restores the app from Git, and times until the alert clears. To watch it in Grafana: `kubectl -n monitoring port-forward svc/grafana 3000:80`, then open http://127.0.0.1:3000/d/tenant-slo.
 
+## Phase 5: Policy
+Two gates, one at each end of the path to the cluster:
+
+| Gate | Where | What it stops |
+|---|---|---|
+| **Trivy** | CI, on every pull request | A tenant app image with a CRITICAL vulnerability that has a fix (the PR can't go green, so it can't be merged and Argo CD never sees it). Also scans the app chart for critical misconfigurations |
+| **Kyverno** | The cluster, at admission | Anything that reaches the API server, whether through Argo CD, `kubectl` or a tenant's pipeline, if it breaks a policy |
+
+Kyverno policies (`platform/policy`, deployed by Argo CD; all `Enforce`, tenant namespaces only):
+
+| Policy | Rule | Why |
+|---|---|---|
+| `restrict-image-registries` | Images only from approved registries | No images from wherever a tenant happens to find them |
+| `disallow-latest-tag` | Every image has a version tag, and it isn't `:latest` | A rollback or a new node must run the same code |
+| `require-workload-standards` | Deployments/StatefulSets have the `app.kubernetes.io/name` label, a readiness probe, and a read-only root filesystem | Monitoring and network policy select on the label; a broken version never gets traffic; a compromised container can't rewrite itself |
+
+Design choices:
+- **Kyverno fills the gaps Pod Security leaves.** Pod Security "restricted" already blocks privileged and root containers, so the policies cover what it can't: where images come from, tags, probes, labels.
+- **Pod rules cover controllers too.** Kyverno applies the image rules to Deployments, StatefulSets and Jobs as well as pods, so a bad Deployment is refused before it creates a single pod, with a clear error, rather than failing later in a ReplicaSet.
+- **Fail closed.** If Kyverno is down, tenant deploys are refused rather than let through unchecked. System namespaces aren't covered, so the platform itself can always recover.
+- **Background scan.** Kyverno also checks what's already running and writes PolicyReports, so a policy added later shows what it would have caught.
+
+Test: `./scripts/policy-test.sh`, as an impersonated tenant developer, dry-runs a compliant Deployment (admitted) and six that each break one rule (`:latest`, no tag, unapproved registry, no readiness probe, writable root, no label), plus a bare pod from an unapproved registry, and checks that the running tenant apps pass every policy in Kyverno's reports.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -135,6 +159,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Tenancy: guardrail checks (`tenancy-test.sh`) | **12/12 pass** (2026-12-29): 6 RBAC checks as an impersonated tenant developer; tenant-a → tenant-b blocked (timed out after 7 s) and → internet blocked, own app reachable; 950m-CPU pod refused (`exceeded quota … used: requests.cpu=110m, limited: requests.cpu=1`); privileged pod refused by Pod Security; cross-tenant Argo CD app refused |
 | Observability: failure test (`observe-test.sh`) | 2026-12-30 00:05 UTC, storefront scaled to 0: `TenantAppDown` firing in Prometheus at **+82 s** (1-min rule, 15 s probes), in Alertmanager at **+84 s**; `TenantAppErrorBudgetBurnFast` page at **+113 s**. Argo CD unpaused → app ready in 2 s, alert resolved in **25 s** |
 | Full build with monitoring, `yes` → healthy | **21 min 31 s** (`up.sh`, 2026-12-29; monitoring adds about 5 min) |
+| Policy: admission checks (`policy-test.sh`) | _pending_ |
+| Policy: CI fails on a critical CVE | **Caught a real one on its first run** (PR #73, 2026-12-30): the storefront's own image `nginxinc/nginx-unprivileged:1.28-alpine` had 111 HIGH/CRITICAL CVEs, **9 CRITICAL with fixes**, and the check failed. Moved to `nginx/nginx-unprivileged:1.30.9-alpine`: 0 CRITICAL, check green |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
@@ -147,4 +173,5 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 - **The quota never existed, and the tests caught it.** The first tenancy run passed 10 of 12: a 950m-CPU pod was admitted in `tenant-a`. Argo CD showed the `tenants` app Healthy, but both ResourceQuotas were OutOfSync: `services.loadbalancer` isn't a quota resource (the real one is `services.loadbalancers`), so the API server rejected the object while everything else in the chart applied. Fixed the key, and `up.sh` now waits for every app to be Synced as well as Healthy. The other failure was the test itself: Argo CD did refuse the cross-tenant app, but with "do not match any of the allowed destinations", which the check didn't look for.
 - **A flaky home connection turned one teardown into an afternoon.** The Mac's Wi-Fi dropped (and the laptop slept) mid-`destroy` several times. Each time Terraform saved its progress to `errored.tfstate` and left the S3 state lock held; recovery was `terraform force-unlock` with the lock's ID, `terraform state push errored.tfstate`, then destroy again. The interrupted teardown also stranded a VPC CNI network interface (`aws-K8S-i-…`, status `available`) and the EKS cluster security group, which blocked the subnet and VPC deletes. Fixes: both scripts now re-run themselves under `caffeinate` so the Mac can't sleep, and `down.sh` deletes detached interfaces and the EKS security group in the cluster's VPC, then retries the destroy once.
 - **The first dashboard said the error budget was -2,252% gone.** The "error budget left" panel compared the failures in a 30-minute window with the budget *rate*, so the few failed probes while the apps came up looked like a blown month. Fixed by scaling to the real 30-day budget (failed share × range ÷ 30 days ÷ 0.5%), so one minute of outage reads as about 0.5% of the budget spent.
+- **The new CVE gate failed our own app first.** Trivy's first run found 9 fixable CRITICAL vulnerabilities in the storefront image. Two causes: `1.28-alpine` was past NGINX's stable line, and the image had moved from `nginxinc/` to `nginx/`, so the old name had stopped getting rebuilds. The app had been running it since Phase 2. Fixed by pinning the current stable build (`1.30.9-alpine`, full version so it only changes through a scanned PR), and the Kyverno registry list now names `nginx/`.
 - **The cluster ran for ~25 h** between sessions (≈ $4) because a credential expiry stopped the run before teardown. Rule now: `./scripts/down.sh` at the end of every session, even a failed one.
