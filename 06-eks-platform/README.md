@@ -20,7 +20,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Outage paged in **82 s** (fast-burn page at 113 s); cleared **25 s** after Argo CD restored the app | ✅ Done |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | **10/10 policy checks pass**: every bad deploy refused at admission, running apps 30/30 compliant; CI **caught 9 real critical CVEs** in the storefront image | ✅ Done |
-| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | 🚧 operator built (6a), RKE2 next (6b) |
+| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | 🚧 operator ✅ (tenant onboarded in 5 s, drift fixed in 3 s); RKE2 next (6b) |
 
 ## Phase 1: the cluster
 ```
@@ -191,7 +191,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Full build with monitoring and policy, `yes` → healthy | **23 min 59 s** (`up.sh`, 2026-12-31) |
 | Policy: CI fails on a critical CVE | **Caught a real one on its first run** (PR #73, 2026-12-30): the storefront's own image `nginxinc/nginx-unprivileged:1.28-alpine` had 111 HIGH/CRITICAL CVEs, **9 CRITICAL with fixes**, and the check failed. Moved to `nginx/nginx-unprivileged:1.30.9-alpine`: 0 CRITICAL, check green |
 | Operator: unit tests (CI) | **6/6 pass** (create with every guardrail, repair a deleted quota, follow a quota change, refuse a namespace it doesn't own, report a bad quota, work without Argo CD); image 0 CRITICAL |
-| Operator: live test (`operator-test.sh`) | _pending_ |
+| Operator: live test (`operator-test.sh`) | **11/11 pass** (2026-12-31): one `Tenant` → namespace and all 10 guardrail objects, **Ready in 5 s**; new tenant isolated (RBAC both ways, Pod Security, Kyverno found it by label); hand-deleted quota **put back in 3 s**; quota change followed; Tenant aimed at `tenant-a` refused with its RBAC untouched; Tenant deleted → namespace and Argo CD project **gone in 13 s** |
+| Full build incl. operator, `yes` → healthy | **18 min 38 s** (`up.sh`, 2026-12-31; apply 14 min 51 s) |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
