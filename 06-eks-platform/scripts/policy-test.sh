@@ -49,6 +49,9 @@ EOF
 # --dry-run=server runs the full admission chain, Kyverno included, without
 # creating anything.
 try() { kubectl -n "$ns" apply --dry-run=server --as=alice --as-group=tenant-a-devs -f - 2>&1; }
+# Fed with < <(...), not a pipe: a function at the end of a pipe runs in a
+# subshell, so its PASS/FAIL counts would be lost (the first run said
+# "4 passed" after 10 PASS lines).
 expect_refused() { # description policy manifest-on-stdin
   local out; out=$(try)
   if echo "$out" | grep -q "denied the request" && echo "$out" | grep -q "$2"; then
@@ -71,14 +74,14 @@ echo "$out" | grep -q "created (server dry run)" && ok "compliant Deployment adm
   || bad "compliant Deployment admitted: $(echo "$out" | head -3)"
 
 echo "2. Images"
-deployment latest-tag nginx/nginx-unprivileged:latest true yes yes | expect_refused ":latest tag" disallow-latest-tag
-deployment no-tag nginx/nginx-unprivileged true yes yes | expect_refused "no tag at all" disallow-latest-tag
-deployment other-registry ghcr.io/example/app:1.0 true yes yes | expect_refused "image from an unapproved registry" restrict-image-registries
+expect_refused ":latest tag" disallow-latest-tag < <(deployment latest-tag nginx/nginx-unprivileged:latest true yes yes)
+expect_refused "no tag at all" disallow-latest-tag < <(deployment no-tag nginx/nginx-unprivileged true yes yes)
+expect_refused "image from an unapproved registry" restrict-image-registries < <(deployment other-registry ghcr.io/example/app:1.0 true yes yes)
 
 echo "3. Workload standards"
-deployment no-probe "$good" true no yes | expect_refused "no readiness probe" require-workload-standards
-deployment writable-root "$good" false yes yes | expect_refused "writable root filesystem" require-workload-standards
-deployment no-label "$good" true yes no | expect_refused "no app.kubernetes.io/name label" require-workload-standards
+expect_refused "no readiness probe" require-workload-standards < <(deployment no-probe "$good" true no yes)
+expect_refused "writable root filesystem" require-workload-standards < <(deployment writable-root "$good" false yes yes)
+expect_refused "no app.kubernetes.io/name label" require-workload-standards < <(deployment no-label "$good" true yes no)
 
 echo "4. A bare pod is checked too, not only Deployments"
 # Meets Pod Security "restricted", so only the registry is wrong.
