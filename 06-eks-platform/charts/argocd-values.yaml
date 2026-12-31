@@ -1,0 +1,25 @@
+# Argo CD's Helm values, shared by every cluster this platform runs on:
+# infra/argocd.tf installs them on EKS, and the RKE2 node's bootstrap
+# (rke2/bootstrap.sh.tftpl) installs the same file. One file, so the two
+# clusters can't drift apart.
+global:
+  # A platform service: keep it on the fixed system nodes, not on Karpenter
+  # capacity that consolidation can remove. (RKE2's node gets this label in
+  # its RKE2 config.)
+  nodeSelector:
+    kubernetes.io/os: linux
+    node-role: system
+configs:
+  cm:
+    # Check Git every ~minute instead of every 2-3. No webhook: Argo CD is
+    # only reachable through port-forward, not from GitHub.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 10s
+  params:
+    # The UI is reached through kubectl port-forward, which already runs
+    # inside the authenticated API connection.
+    server.insecure: true
+dex:
+  enabled: false
+notifications:
+  enabled: false

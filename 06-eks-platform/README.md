@@ -9,8 +9,9 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
 | `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts; `policy`: Kyverno and its admission policies; `tenant-operator`: the Tenant CRD and operator |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
+| `rke2/` | Phase 6b: one RKE2 node (Terraform, dev account) running the same Argo CD and Git path as EKS |
 | `operator/` | The tenant operator: Go, controller-runtime, unit tests; CI builds, scans and publishes its image |
-| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh`, `operator-test.sh` (one test per phase), `down.sh` (teardown) |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh`, `operator-test.sh` (one test per phase); `rke2-up.sh`, `rke2-test.sh`, `rke2-down.sh` (Phase 6b), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -20,7 +21,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Outage paged in **82 s** (fast-burn page at 113 s); cleared **25 s** after Argo CD restored the app | ✅ Done |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | **10/10 policy checks pass**: every bad deploy refused at admission, running apps 30/30 compliant; CI **caught 9 real critical CVEs** in the storefront image | ✅ Done |
-| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | 🚧 operator ✅ (tenant onboarded in 5 s, drift fixed in 3 s); RKE2 next (6b) |
+| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | 🚧 operator ✅ (tenant onboarded in 5 s, drift fixed in 3 s); RKE2 built, test pending |
 
 ## Phase 1: the cluster
 ```
@@ -155,6 +156,21 @@ Composes with the rest of the platform: Kyverno and the monitoring network polic
 
 Test: `./scripts/operator-test.sh` onboards `tenant-c` and times it to Ready, checks its RBAC, Pod Security and Kyverno, deletes its quota (and times the repair), raises its quota through the Tenant, tries a Tenant aimed at `tenant-a` (refused), then deletes the Tenant and times the namespace's removal.
 
+## Phase 6b: The same platform on RKE2
+"Cloud-agnostic" here means: everything above the cluster lives in Git, so a different Kubernetes distribution runs it unchanged. The test cluster is one RKE2 node (Rancher's distribution, the kind run on-premises and in regulated environments) in the same dev account.
+
+| Layer | EKS | RKE2 |
+|---|---|---|
+| Cluster | `infra/` (EKS, managed node group, Karpenter) | `rke2/` (one Ubuntu 24.04 EC2 node, RKE2 v1.36.8, same Kubernetes version) |
+| Argo CD | Helm, `charts/argocd-values.yaml` | Helm, **the same file** (moved out of `argocd.tf` so the two can't drift) |
+| Root app | `06-eks-platform/gitops/apps` on `main` | **The same path and branch** |
+| Tenants, policy, operator, apps, monitoring | From Git | **From Git, no chart changes** |
+| Adapter | System node group labelled `node-role=system` | RKE2 config gives the node the same label |
+
+What is deliberately different, because it belongs to the infrastructure and not the platform: Karpenter and the EKS add-ons exist only on EKS, and the RKE2 node has **no inbound access at all** (no SSH, no public Kubernetes API). It is reached only through SSM Run Command, which is how the scripts run kubectl and the tests on it. IMDSv2 with a hop limit of 1 keeps pods away from the node's credentials, whose only permission is SSM.
+
+Test: `./scripts/rke2-test.sh` checks that Argo CD on RKE2 follows the same path at `main`'s current commit, with every app Synced and Healthy, the storefront on the same image and the node's copy of the repo unmodified. Then it runs the EKS tests **unchanged** on the node: `tenancy-test.sh`, `policy-test.sh` and `operator-test.sh`.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -193,6 +209,7 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Operator: unit tests (CI) | **6/6 pass** (create with every guardrail, repair a deleted quota, follow a quota change, refuse a namespace it doesn't own, report a bad quota, work without Argo CD); image 0 CRITICAL |
 | Operator: live test (`operator-test.sh`) | **11/11 pass** (2026-12-31): one `Tenant` → namespace and all 10 guardrail objects, **Ready in 5 s**; new tenant isolated (RBAC both ways, Pod Security, Kyverno found it by label); hand-deleted quota **put back in 3 s**; quota change followed; Tenant aimed at `tenant-a` refused with its RBAC untouched; Tenant deleted → namespace and Argo CD project **gone in 13 s** |
 | Full build incl. operator, `yes` → healthy | **18 min 38 s** (`up.sh`, 2026-12-31; apply 14 min 51 s) |
+| RKE2: same platform (`rke2-test.sh`) | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix

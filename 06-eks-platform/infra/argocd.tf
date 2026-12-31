@@ -11,29 +11,8 @@ resource "helm_release" "argocd" {
   version          = var.argocd_chart_version
   wait             = true
 
-  values = [yamlencode({
-    global = {
-      # A platform service: keep it on the fixed system nodes, not on
-      # Karpenter capacity that consolidation can remove.
-      nodeSelector = { "kubernetes.io/os" = "linux", "node-role" = "system" }
-    }
-    configs = {
-      cm = {
-        # Check Git every ~minute instead of every 2-3. No webhook: Argo CD
-        # is only reachable through port-forward, not from GitHub.
-        "timeout.reconciliation"        = "60s"
-        "timeout.reconciliation.jitter" = "10s"
-      }
-      params = {
-        # The UI is reached through kubectl port-forward, which already
-        # runs inside the IAM-authenticated API connection.
-        "server.insecure" = true
-      }
-    }
-    # Not needed yet: SSO (dex) arrives with tenant access in phase 3.
-    dex           = { enabled = false }
-    notifications = { enabled = false }
-  })]
+  # Shared with the RKE2 cluster (Phase 6b), so both run the same Argo CD.
+  values = [file("${path.module}/../charts/argocd-values.yaml")]
 
   depends_on = [
     aws_eks_addon.before_nodes,
