@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,7 +41,7 @@ func newScheme(t *testing.T) *runtime.Scheme {
 
 func newTenant(name string) *platformv1alpha1.Tenant {
 	return &platformv1alpha1.Tenant{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1, UID: "uid-" + name},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1, UID: types.UID("uid-" + name)},
 		Spec: platformv1alpha1.TenantSpec{
 			Group: name + "-devs",
 			Quota: platformv1alpha1.Quota{CPU: "2", Memory: "1Gi", MemoryLimit: "2Gi", Pods: "10"},
