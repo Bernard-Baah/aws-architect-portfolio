@@ -7,9 +7,10 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | `infra/` | Terraform: VPC, EKS control plane, node group, add-ons |
 | `gitops/` | `apps/`: one Argo CD Application per app; the root app deploys whatever is here |
 | `apps/` | Helm charts for the tenant apps (`storefront`, reused by tenant-b as `catalog`) |
-| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts; `policy`: Kyverno and its admission policies |
+| `platform/` | `tenants`: the platform-owned guardrails for every tenant team; `monitoring`: Prometheus, Grafana, probes and SLO alerts; `policy`: Kyverno and its admission policies; `tenant-operator`: the Tenant CRD and operator |
 | `charts/` | `karpenter-nodepool` (NodePool + EC2NodeClass) and `argocd-root` (the app-of-apps root), both installed by Terraform |
-| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh` (one test per phase), `down.sh` (teardown) |
+| `operator/` | The tenant operator: Go, controller-runtime, unit tests; CI builds, scans and publishes its image |
+| `scripts/` | `up.sh` (build + time to healthy), `scale-test.sh`, `gitops-test.sh`, `tenancy-test.sh`, `observe-test.sh`, `policy-test.sh`, `operator-test.sh` (one test per phase), `down.sh` (teardown) |
 
 ## Plan
 | Phase | Build | Result to measure | Status |
@@ -19,7 +20,7 @@ A Terraform-built EKS platform where two tenant teams deploy through GitOps, wit
 | 3. Multi-tenancy | Namespace per tenant, RBAC, quotas, default-deny NetworkPolicies, Pod Security Standards, Argo CD projects | **12/12 guardrail checks pass**: cross-tenant traffic, quota overrun, privileged pods and cross-tenant deploys all refused | ✅ Done |
 | 4. Observability | Prometheus + Grafana, blackbox probes, 99.5% SLO with burn-rate alerts | Outage paged in **82 s** (fast-burn page at 113 s); cleared **25 s** after Argo CD restored the app | ✅ Done |
 | 5. Policy | Kyverno policies, Trivy scanning in CI | **10/10 policy checks pass**: every bad deploy refused at admission, running apps 30/30 compliant; CI **caught 9 real critical CVEs** in the storefront image | ✅ Done |
-| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | ⬜ |
+| 6. Portability | Small operator; same charts on RKE2 | Same app on EKS and RKE2, no chart changes | 🚧 operator built (6a), RKE2 next (6b) |
 
 ## Phase 1: the cluster
 ```
@@ -128,6 +129,32 @@ Design choices:
 
 Test: `./scripts/policy-test.sh`, as an impersonated tenant developer, dry-runs a compliant Deployment (admitted) and six that each break one rule (`:latest`, no tag, unapproved registry, no readiness probe, writable root, no label), plus a bare pod from an unapproved registry, and checks that the running tenant apps pass every policy in Kyverno's reports.
 
+## Phase 6a: A tenant operator
+Phase 3 adds a tenant by editing the `tenants` chart's values. The operator turns that into one object: apply a `Tenant` and it builds the namespace and every guardrail, identical to what the chart makes.
+
+```yaml
+apiVersion: platform.bernard.dev/v1alpha1
+kind: Tenant
+metadata:
+  name: tenant-c
+spec:
+  group: tenant-c-devs
+  quota: { cpu: "1", memory: 1Gi, memoryLimit: 2Gi, pods: "10" }
+```
+
+| Part | What it does |
+|---|---|
+| `Tenant` CRD | Cluster-scoped; the name becomes the namespace. Schema defaults for the quota, and a validation rule that names must start with `tenant-`, so a Tenant can never be aimed at `kube-system` or another platform namespace |
+| Controller (Go, controller-runtime) | Creates or updates the namespace (Pod Security "restricted"), quota, limits, the four network policies, the developer Role and binding, and the tenant's Argo CD project. Reports a `Ready` condition |
+| Ownership | The Tenant owns everything it makes, so a hand edit or delete triggers a reconcile that puts it back, and deleting the Tenant removes the whole namespace through garbage collection |
+| Safety | Refuses to take over a namespace it didn't make (`NamespaceTaken`), so a Tenant named `tenant-a` can't touch the chart-made tenant |
+| Least privilege | Its ClusterRole covers only the objects it builds; `escalate`/`bind` let it hand out the developer role without holding a wildcard itself |
+| Delivery | Distroless, non-root, read-only image. CI runs `go vet`, 6 unit tests against a fake API server, a Trivy scan, then publishes to `ghcr.io` on merge; Argo CD deploys it like everything else |
+
+Composes with the rest of the platform: Kyverno and the monitoring network policy find the new namespace by its `platform.bernard/tenant` label, so a new tenant is covered with no extra setup.
+
+Test: `./scripts/operator-test.sh` onboards `tenant-c` and times it to Ready, checks its RBAC, Pod Security and Kyverno, deletes its quota (and times the repair), raises its quota through the Tenant, tries a Tenant aimed at `tenant-a` (refused), then deletes the Tenant and times the namespace's removal.
+
 ## Run it
 Prerequisites: Terraform ≥ 1.11, AWS CLI v2, `kubectl` (`brew install kubectl`), and a working `lz-dev` profile (from Project 04).
 
@@ -163,6 +190,8 @@ Roughly **$0.17 per hour** while running in us-east-1: EKS control plane $0.10, 
 | Policy: admission checks (`policy-test.sh`) | **10/10 pass** (2026-12-31): compliant Deployment admitted; `:latest`, no tag, unapproved registry, no readiness probe, writable root and missing label all refused by the named policy; a bare pod from an unapproved registry refused; Kyverno background scan: tenant-a 15/15 and tenant-b 15/15 passed. `tenancy-test.sh` still 12/12 with Kyverno in place |
 | Full build with monitoring and policy, `yes` → healthy | **23 min 59 s** (`up.sh`, 2026-12-31) |
 | Policy: CI fails on a critical CVE | **Caught a real one on its first run** (PR #73, 2026-12-30): the storefront's own image `nginxinc/nginx-unprivileged:1.28-alpine` had 111 HIGH/CRITICAL CVEs, **9 CRITICAL with fixes**, and the check failed. Moved to `nginx/nginx-unprivileged:1.30.9-alpine`: 0 CRITICAL, check green |
+| Operator: unit tests (CI) | **6/6 pass** (create with every guardrail, repair a deleted quota, follow a quota change, refuse a namespace it doesn't own, report a bad quota, work without Argo CD); image 0 CRITICAL |
+| Operator: live test (`operator-test.sh`) | _pending_ |
 | Long-lived credentials | 0 (assumed role, instance role, Pod Identity, SSM) |
 
 ## What broke, and the fix
