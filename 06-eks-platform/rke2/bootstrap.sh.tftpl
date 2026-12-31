@@ -1,0 +1,42 @@
+#!/bin/bash
+# RKE2 node bootstrap (cloud-init user data, rendered by Terraform).
+# Installs RKE2, then Argo CD with the same chart, the same values file and
+# the same root app as the EKS cluster. From there Argo CD deploys everything
+# under 06-eks-platform/gitops/apps, unchanged. The last line writes a marker
+# that scripts/rke2-up.sh waits for. Log: /var/log/platform-bootstrap.log
+set -euxo pipefail
+exec > >(tee -a /var/log/platform-bootstrap.log) 2>&1
+
+# 1. RKE2. The only platform-specific setting: the node-role=system label that
+#    EKS's system node group carries, which Argo CD's values select.
+mkdir -p /etc/rancher/rke2
+cat > /etc/rancher/rke2/config.yaml <<CONFIG
+write-kubeconfig-mode: "0600"
+node-label:
+  - node-role=system
+CONFIG
+curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION="${rke2_version}" sh -
+systemctl enable --now rke2-server.service
+
+export KUBECONFIG=/etc/rancher/rke2/rke2.yaml
+ln -sf /var/lib/rancher/rke2/bin/kubectl /usr/local/bin/kubectl
+cat > /etc/profile.d/rke2.sh <<PROFILE
+export KUBECONFIG=/etc/rancher/rke2/rke2.yaml
+PROFILE
+until kubectl get nodes 2>/dev/null | grep -q " Ready"; do sleep 5; done
+
+# 2. Helm, and this repo (for the shared Argo CD values and the root chart).
+curl -sSfL "https://get.helm.sh/helm-${helm_version}-linux-amd64.tar.gz" | tar -xz -C /tmp
+install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+git clone --depth 1 --branch "${revision}" "${repo_url}" /opt/platform
+cd /opt/platform/06-eks-platform
+
+# 3. Argo CD and the root app: the same as infra/argocd.tf does on EKS.
+helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+  --version "${argocd_chart_version}" --namespace argocd --create-namespace \
+  --values charts/argocd-values.yaml --wait --timeout 10m
+helm upgrade --install argocd-root charts/argocd-root --namespace argocd \
+  --set repoURL="${repo_url}" --set targetRevision="${revision}" \
+  --set path=06-eks-platform/gitops/apps --wait
+
+touch /var/lib/platform-bootstrapped
