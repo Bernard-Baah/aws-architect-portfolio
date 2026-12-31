@@ -1,0 +1,8 @@
+apiVersion: v2
+name: tenant-operator
+description: >-
+  The Tenant CRD and the operator that turns each Tenant into a namespace with
+  the platform's guardrails (quota, limits, network policy, RBAC, Argo CD project).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,10 @@
+image:
+  repository: ghcr.io/bernard-baah/tenant-operator
+  tag: "0.1.0" # operator/VERSION; CI publishes it on merge
+
+# The only Git repo a tenant's Argo CD apps may come from.
+repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { memory: 128Mi }

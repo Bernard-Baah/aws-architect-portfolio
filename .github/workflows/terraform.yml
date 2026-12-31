@@ -87,6 +87,7 @@ jobs:
           helm template tenants platform/tenants              > /tmp/out/tenants.yaml
           helm template monitoring platform/monitoring -n monitoring > /tmp/out/monitoring.yaml
           helm template policy platform/policy -n kyverno     > /tmp/out/policy.yaml
+          helm template tenant-operator platform/tenant-operator -n tenant-operator > /tmp/out/tenant-operator.yaml
           for f in /tmp/out/*.yaml; do echo "$f: $(grep -c '^kind:' "$f") manifests"; done
 
       - name: schema check (kubeconform)

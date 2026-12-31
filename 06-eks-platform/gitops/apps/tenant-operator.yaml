@@ -1,0 +1,26 @@
+# The tenant operator (Phase 6): the Tenant CRD and its controller, from
+# platform/tenant-operator. Tenants themselves are made by applying Tenant
+# objects; see scripts/operator-test.sh.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenant-operator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Bernard-Baah/aws-architect-portfolio.git
+    targetRevision: main
+    path: 06-eks-platform/platform/tenant-operator
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff: { duration: 15s, factor: 2, maxDuration: 3m }

@@ -1,0 +1,78 @@
+name: operator
+
+# Project 06's tenant operator: test it on every PR that touches it, and on
+# merge publish the image to GitHub Container Registry, where the cluster
+# pulls it from.
+on:
+  pull_request:
+    paths: ["06-eks-platform/operator/**", ".github/workflows/operator.yml"]
+  push:
+    branches: [main]
+    paths: ["06-eks-platform/operator/**", ".github/workflows/operator.yml"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/bernard-baah/tenant-operator
+  TRIVY: aquasec/trivy:0.77.0
+
+jobs:
+  build:
+    name: test, build, scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io (main only)
+    defaults:
+      run:
+        working-directory: 06-eks-platform/operator
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 06-eks-platform/operator/go.mod
+          cache-dependency-path: 06-eks-platform/operator/go.sum
+
+      - name: go mod tidy
+        id: tidy
+        run: |
+          go mod tidy
+          if ! git diff --quiet -- go.mod go.sum || [ -n "$(git status --porcelain -- go.sum)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::go.mod/go.sum not tidy; the files CI produced are printed below"
+            echo "----- go.mod"; cat go.mod; echo "----- go.sum"; cat go.sum; echo "----- end"
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: unit tests
+        run: go test ./... -v -count=1
+
+      - name: build image
+        run: |
+          version=$(cat VERSION)
+          docker build -t "$IMAGE:$version" -t "$IMAGE:sha-${GITHUB_SHA::7}" .
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: scan image (CRITICAL with a fix fails)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --no-progress \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE:$VERSION"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --no-progress --quiet \
+            --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE:$VERSION"
+
+      - name: go.mod and go.sum must be committed tidy
+        if: steps.tidy.outputs.changed == 'true'
+        run: |
+          echo "::error::Commit the go.mod/go.sum printed in the 'go mod tidy' step"
+          exit 1
+
+      - name: publish to ghcr.io
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:sha-${GITHUB_SHA::7}"
